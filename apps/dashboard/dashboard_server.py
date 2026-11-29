@@ -1276,27 +1276,28 @@ INVESTOR_CLOSE_FIELDS = (
 )
 
 
-def build_investor_close_message(now):
-    """당일 코스피 순매수를 새로 조회해 16시 알림을 구성한다."""
+def build_investor_close_message(now, market_key='kospi'):
+    """당일 해당 시장(코스피/코스닥) 순매수를 새로 조회해 16시 알림을 구성한다."""
     now = now.astimezone(KST)
-    market = MARKET_BY_KEY['kospi']
+    market = MARKET_BY_KEY[market_key]
+    disp = market['disp']
     token = cached_token()
     if not token:
-        raise RuntimeError('코스피 투자자별 매매동향 인증 실패')
+        raise RuntimeError(f'{disp} 투자자별 매매동향 인증 실패')
     row = fetch_row(token, now.strftime('%Y%m%d'),
                     mrkt_tp=market['mrkt_tp'], inds_cd=market['inds_cd'])
     # fetch_row의 첫 업종 폴백을 종합지수 자료로 잘못 발송하지 않는다.
     if row.get('inds_cd') != market['inds_cd']:
-        raise RuntimeError('코스피 종합 투자자별 매매동향이 없습니다.')
+        raise RuntimeError(f'{disp} 종합 투자자별 매매동향이 없습니다.')
     rows = []
     for key, label in INVESTOR_CLOSE_FIELDS:
         raw = row.get(key)
         if raw is None or not str(raw).strip():
-            raise RuntimeError(f'코스피 {label} 순매수 데이터가 없습니다.')
+            raise RuntimeError(f'{disp} {label} 순매수 데이터가 없습니다.')
         # 누락/비정상 응답을 0억으로 표시하지 않는다.
         normalized = str(raw).strip().replace(',', '').replace('+', '')
         if not re.fullmatch(r'-*\d+(?:\.\d+)?', normalized):
-            raise RuntimeError(f'코스피 {label} 순매수 데이터가 올바르지 않습니다.')
+            raise RuntimeError(f'{disp} {label} 순매수 데이터가 올바르지 않습니다.')
         value = Decimal(str(to_number(raw))).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
         if value == 0:
             value = Decimal('0')
@@ -1313,8 +1314,15 @@ def build_investor_close_message(now):
         if label == '보험':
             lines.append('')
         lines.append(amount.rjust(amount_width) + '억 | ' + label)
-    title = f"🟢 코스피 투자자별 매매동향({now:%Y-%m-%d, %H:%M})"
-    return title + '\n\n<pre>' + escape('\n'.join(lines)) + '</pre>'
+    # 첫 줄 아래에 당일 지수와 전일대비 등락률을 함께 표시한다(장 마감 후 새로 조회).
+    irow = fetch_index(token, market['idx_cd'])
+    index_value = abs(to_number(irow.get('cur_prc')))
+    if index_value == 0:
+        raise RuntimeError(f'{disp} 지수 데이터가 없습니다.')
+    change_rate = to_number(irow.get('flu_rt'))
+    index_line = f"{disp} {index_value:,.2f} ({change_rate:+.2f}%)"
+    title = f"🟢 {disp} 투자자별 매매동향({now:%Y-%m-%d, %H:%M})"
+    return title + '\n' + index_line + '\n\n<pre>' + escape('\n'.join(lines)) + '</pre>'
 
 
 _investor_close_sent_day = None
@@ -1339,13 +1347,17 @@ def maybe_send_investor_close(now):
         pass
     if not TELEGRAM_BOT_TOKEN or not TELEGRAM_CHAT_ID:
         return
-    if not send_telegram_message(build_investor_close_message(now), parse_mode='HTML'):
-        return
+    # 코스피·코스닥 메시지를 모두 만든 뒤(둘 중 하나라도 데이터가 없으면 예외 → 재시도로
+    # 부분 발송 방지) 코스피 먼저, 코스닥 다음 순으로 보낸다. 둘 다 성공해야 완료 기록.
+    messages = [build_investor_close_message(now, key) for key in ('kospi', 'kosdaq')]
+    for message in messages:
+        if not send_telegram_message(message, parse_mode='HTML'):
+            return
     _investor_close_sent_day = today
     with open(sent_path + '.tmp', 'w', encoding='utf-8') as f:
         f.write(today)
     os.replace(sent_path + '.tmp', sent_path)
-    print(f'  → 코스피 투자자별 매매동향 전송({today} 16시)')
+    print(f'  → 투자자별 매매동향(코스피·코스닥) 전송({today} 16시)')
 
 
 def investor_close_scheduler():

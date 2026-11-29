@@ -4,7 +4,7 @@ from html import unescape
 import unicodedata
 import tempfile
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, patch, call
 
 from test_amount_surge import server
 
@@ -19,14 +19,19 @@ class InvestorCloseMessageTests(unittest.TestCase):
                         orgn_netprps='-1111', sc_netprps='123.5', invtrt_netprps='-50.5')
         self.token = patch.object(server, 'cached_token', return_value='test')
         self.fetch = patch.object(server, 'fetch_row', return_value=self.row)
+        self.index = patch.object(server, 'fetch_index',
+                                  return_value={'cur_prc': '2500.12', 'flu_rt': '+0.85'})
         self.token.start()
         self.fetch_mock = self.fetch.start()
+        self.index_mock = self.index.start()
         self.addCleanup(self.token.stop)
         self.addCleanup(self.fetch.stop)
+        self.addCleanup(self.index.stop)
 
     def test_exact_order_blank_line_signs_and_rounding(self):
         message = server.build_investor_close_message(NOW)
-        self.assertTrue(message.startswith('🟢 코스피 투자자별 매매동향(2026-11-03, 16:00)\n\n<pre>'))
+        self.assertTrue(message.startswith(
+            '🟢 코스피 투자자별 매매동향(2026-11-03, 16:00)\n코스피 2,500.12 (+0.85%)\n\n<pre>'))
         self.assertTrue(message.endswith('</pre>'))
         table = unescape(message.split('<pre>')[1].split('</pre>')[0])
         # 정렬 기준인 숫자 칸을 왼쪽(순수 ASCII)에, 한글 라벨을 '|' 뒤 오른쪽에 둔다.
@@ -48,6 +53,21 @@ class InvestorCloseMessageTests(unittest.TestCase):
         self.row['inds_cd'] = '101_AL'
         with self.assertRaisesRegex(RuntimeError, '코스피 종합'):
             server.build_investor_close_message(NOW)
+
+    def test_kosdaq_market_and_index_sign(self):
+        self.row['inds_cd'] = '101_AL'          # 코스닥 종합 업종
+        with patch.object(server, 'fetch_index',
+                          return_value={'cur_prc': '-850.50', 'flu_rt': '-1.20'}):
+            message = server.build_investor_close_message(NOW, 'kosdaq')
+        # 하락일에도 지수값은 절댓값, 등락률은 부호 유지.
+        self.assertTrue(message.startswith(
+            '🟢 코스닥 투자자별 매매동향(2026-11-03, 16:00)\n코스닥 850.50 (-1.20%)\n\n<pre>'))
+        self.fetch_mock.assert_called_with('test', '20261103', mrkt_tp='1', inds_cd='101_AL')
+
+    def test_missing_index_is_rejected(self):
+        with patch.object(server, 'fetch_index', return_value={'cur_prc': '0', 'flu_rt': '0'}):
+            with self.assertRaisesRegex(RuntimeError, '코스피 지수'):
+                server.build_investor_close_message(NOW)
 
     def test_incomplete_or_invalid_values_are_not_zero(self):
         for value in (None, '', 'not-a-number'):
@@ -84,35 +104,40 @@ class InvestorCloseScheduleTests(unittest.TestCase):
             server.maybe_send_investor_close(datetime.fromisoformat(date))
         self.send.assert_not_called()
         server.maybe_send_investor_close(datetime(2026, 11, 3, 7, tzinfo=timezone.utc))
-        self.build.assert_called_once_with(NOW)
-        self.send.assert_called_once_with('investors', parse_mode='HTML')
+        # 코스피 먼저, 코스닥 다음 순으로 두 메시지를 만들어 보낸다.
+        self.assertEqual(self.build.call_args_list, [call(NOW, 'kospi'), call(NOW, 'kosdaq')])
+        self.assertEqual(self.send.call_count, 2)
+        self.send.assert_called_with('investors', parse_mode='HTML')
 
     def test_restart_dedup_and_next_trading_day(self):
-        server.maybe_send_investor_close(NOW)
+        server.maybe_send_investor_close(NOW)                    # 코스피+코스닥 2건
         server.maybe_send_investor_close(NOW.replace(minute=1))
         server._investor_close_sent_day = None
         server.maybe_send_investor_close(NOW.replace(minute=2))
-        self.assertEqual(self.send.call_count, 1)
-        server.maybe_send_investor_close(NOW.replace(day=4))
         self.assertEqual(self.send.call_count, 2)
+        server.maybe_send_investor_close(NOW.replace(day=4))     # 다음 거래일 2건 추가
+        self.assertEqual(self.send.call_count, 4)
         self.assertEqual(self.state.read_text(), '2026-11-04')
 
     def test_failed_delivery_retries_without_marking_sent(self):
-        self.send.side_effect = [False, True]
+        # 첫 발송 실패 → 미기록. 재시도에서 코스피·코스닥 둘 다 성공해야 기록.
+        self.send.side_effect = [False, True, True]
         server.maybe_send_investor_close(NOW)
         self.assertFalse(self.state.exists())
         server.maybe_send_investor_close(NOW.replace(minute=1))
-        self.assertEqual(self.send.call_count, 2)
+        self.assertEqual(self.send.call_count, 3)
         self.assertEqual(self.state.read_text(), '2026-11-03')
 
     def test_failed_data_query_retries_without_partial_message(self):
-        self.build.side_effect = [RuntimeError('API failed'), 'investors']
+        # 한 시장 데이터가 없으면 둘 다 보내지 않고(부분 발송 방지) 재시도.
+        self.build.side_effect = [RuntimeError('API failed'), 'investors', 'investors']
         with self.assertRaises(RuntimeError):
             server.maybe_send_investor_close(NOW)
         self.send.assert_not_called()
         self.assertFalse(self.state.exists())
         server.maybe_send_investor_close(NOW.replace(minute=1))
-        self.send.assert_called_once_with('investors', parse_mode='HTML')
+        self.assertEqual(self.send.call_count, 2)
+        self.send.assert_called_with('investors', parse_mode='HTML')
 
     def test_missing_telegram_settings_skips_query(self):
         with patch.object(server, 'TELEGRAM_BOT_TOKEN', None):
