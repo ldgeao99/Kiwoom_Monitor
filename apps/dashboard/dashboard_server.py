@@ -1320,7 +1320,7 @@ def build_investor_close_message(now, market_key='kospi'):
     if index_value == 0:
         raise RuntimeError(f'{disp} 지수 데이터가 없습니다.')
     change_rate = to_number(irow.get('flu_rt'))
-    index_line = f"{disp} {index_value:,.2f} ({change_rate:+.2f}%)"
+    index_line = f"{disp} {index_value:,.2f}p ({change_rate:+.2f}%)"
     title = f"🟢 {disp} 투자자별 매매동향({now:%Y-%m-%d, %H:%M})"
     return title + '\n' + index_line + '\n\n<pre>' + escape('\n'.join(lines)) + '</pre>'
 
