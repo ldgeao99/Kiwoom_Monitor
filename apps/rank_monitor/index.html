@@ -268,7 +268,7 @@
 <body>
 
 <h1>📊 종목 순위 스냅샷 뷰어</h1>
-<div class="subtitle">rank_monitor_main.py가 저장한 daily_snapshot 폴더의 스냅샷 파일 목록에서 선택해 조회합니다.</div>
+<div class="subtitle">rank_monitor_main.py가 저장한 daily_snapshot 폴더의 스냅샷 파일 목록에서 선택해 조회합니다. <b id="marketNote"></b></div>
 
 <div class="panel">
   <div class="controls">
@@ -422,6 +422,7 @@
 <script>
 let rows = [];
 let snapshots = [];
+let snapshotMarket = 'kr';   // 'kr' | 'us' (us_rank_snapshots_ 파일)
 let snapshotCount = 0;
 const PAGE_SIZE = 100;
 let currentPage = 1;
@@ -543,6 +544,31 @@ function formatPrice(str) {
   return isNaN(v) ? '' : v.toLocaleString();
 }
 
+// 시장별 가격 표시: 국내 '12,300원', 미국 '$1,097.22'
+function formatMarketPrice(str) {
+  if (snapshotMarket !== 'us') {
+    const text = formatPrice(str);
+    return text ? `${text}원` : '';
+  }
+  const v = Math.abs(parseFloat(String(str || '').replace(/[+,-]/g, '')));
+  return isNaN(v) ? '' : '$' + v.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+}
+
+// 한국시간 ISO 시각을 미국 동부시간 ISO(오프셋 포함, 서머타임 반영)로 바꾼다.
+// 미국 기록은 한국 자정을 넘기므로 ET로 보여줘야 시간 필터·정렬이 한 세션 안에서 자연스럽다.
+function toNewYorkIso(ts) {
+  const date = new Date(ts);
+  if (isNaN(date)) return ts;
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/New_York', hourCycle: 'h23', year: 'numeric', month: '2-digit',
+    day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit',
+  }).formatToParts(date).map(p => [p.type, p.value]));
+  const wall = `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}:${parts.second}`;
+  const offsetMin = Math.round((Date.parse(wall + 'Z') - date.getTime()) / 60000);
+  const sign = offsetMin < 0 ? '-' : '+', abs = Math.abs(offsetMin);
+  return `${wall}${sign}${String(Math.floor(abs / 60)).padStart(2, '0')}:${String(abs % 60).padStart(2, '0')}`;
+}
+
 async function loadSelectedFile(name) {
   if (!name) return;
   const res = await fetch(`/daily_snapshot/${encodeURIComponent(name)}`);
@@ -551,7 +577,15 @@ async function loadSelectedFile(name) {
     return;
   }
   const text = await res.text();
-  loadSnapshotText(text);
+  const market = name.startsWith('us_') ? 'us' : 'kr';
+  if (market !== snapshotMarket) {
+    // 시장이 바뀌면 시간 필터 기본값을 해당 시장 기록 시작 시각으로 맞춘다.
+    timeFromInput.value = market === 'us' ? '04:00' : '08:00';
+  }
+  snapshotMarket = market;
+  document.getElementById('marketNote').textContent =
+    market === 'us' ? '🇺🇸 미국주식 · 시간은 미국 동부시간(ET) 기준' : '🇰🇷 국내 · 시간은 한국시간 기준';
+  loadSnapshotText(text, market);
 }
 
 // 파일 목록의 이름이 rank_snapshots_YYYY-MM-DD.jsonl 형식이라 문자열 내림차순 정렬이 곧 최신일자순
@@ -565,7 +599,7 @@ async function loadFileList() {
     for (const f of files) {
       const opt = document.createElement('option');
       opt.value = f.name;
-      opt.textContent = f.name;
+      opt.textContent = `${f.name.startsWith('us_') ? '🇺🇸 미국' : '🇰🇷 국내'} · ${f.name}`;
       fileSelect.appendChild(opt);
     }
     if (prevValue && files.some(f => f.name === prevValue)) {
@@ -586,25 +620,26 @@ refreshFilesBtn.addEventListener('click', (e) => {
 
 fileSelect.addEventListener('change', () => loadSelectedFile(fileSelect.value));
 
-// 정상 top20끼리만 비교한다. 신규 진입의 상승폭은 확정값이 아닌 하한이다.
-function compareRankSnapshot(items, previous) {
+// 정상 top-size(국내 20)끼리만 비교한다. 신규 진입의 상승폭은 확정값이 아닌 하한이다.
+function compareRankSnapshot(items, previous, size = 20) {
   const current = Object.fromEntries(items.map(item => [item.stk_cd, Number(item.bigd_rank)]));
-  const complete = items.length === 20 && Object.keys(current).length === 20
+  const complete = items.length === size && Object.keys(current).length === size
     && items.every(item => typeof item.stk_cd === 'string' && item.stk_cd.length > 0)
-    && new Set(Object.values(current)).size === 20
-    && Object.values(current).every(rank => Number.isInteger(rank) && rank >= 1 && rank <= 20);
-  const hasPrevious = Object.keys(previous).length === 20;
+    && new Set(Object.values(current)).size === size
+    && Object.values(current).every(rank => Number.isInteger(rank) && rank >= 1 && rank <= size);
+  const hasPrevious = Object.keys(previous).length === size;
   const changes = {}, minimum = {};
   items.forEach(item => {
     const code = item.stk_cd, rank = Number(item.bigd_rank);
     minimum[code] = complete && hasPrevious && !Object.hasOwn(previous, code);
-    changes[code] = complete && hasPrevious ? (previous[code] ?? 21) - rank : null;
+    changes[code] = complete && hasPrevious ? (previous[code] ?? size + 1) - rank : null;
   });
   return {changes, minimum, next:complete ? current : previous};
 }
 
-function loadSnapshotText(text) {
+function loadSnapshotText(text, market = 'kr') {
   const lines = text.split(/\r?\n/).filter(l => l.trim().length > 0);
+  const isUs = market === 'us';
 
   rows = [];
   snapshots = [];
@@ -619,11 +654,14 @@ function loadSnapshotText(text) {
       continue;
     }
     snapshotCount++;
-    const ts = record.timestamp;
+    // 미국 기록은 ET로 표시하고, 파일 하나가 ET 하루(한 세션)라 날짜 바뀜 리셋을 하지 않는다.
+    const ts = isUs ? toNewYorkIso(record.timestamp) : record.timestamp;
     const items = Array.isArray(record.items) ? record.items : [];
-    const day = (ts || '').slice(0, 10);
+    const day = isUs ? 'us-session' : (ts || '').slice(0, 10);
     if (day !== lastRankDay) { lastRankByCode = {}; lastRankDay = day; }
-    const comparison = compareRankSnapshot(items, lastRankByCode);
+    // 미국 순위는 10~20개로 올 수 있어 받은 개수 기준으로 비교(국내는 20 고정)
+    const size = isUs && items.length >= 10 ? items.length : 20;
+    const comparison = compareRankSnapshot(items, lastRankByCode, size);
     const snapItems = [];
     for (const item of items) {
       const code = item.stk_cd || '';
@@ -786,7 +824,7 @@ function renderRace() {
     rowEl.querySelector('.race-rank').textContent = it.rank;
 
     const sign = it.chgr > 0 ? '+' : '';
-    const priceStr = it.price ? `${formatPrice(it.price)}원` : '';
+    const priceStr = it.price ? formatMarketPrice(it.price) : '';
     rowEl.querySelector('.race-price').textContent = priceStr;
 
     const chgrEl = rowEl.querySelector('.race-chgr');

@@ -11,7 +11,13 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.path.join(BASE_DIR, "daily_snapshot")
 
 # daily_snapshot 폴더 안에서 노출을 허용할 파일명 패턴 (rank_monitor_main.py가 저장하는 형식과 일치)
-FILENAME_PATTERN = re.compile(r"^rank_snapshots_\d{4}-\d{2}-\d{2}\.jsonl$")
+# 국내: rank_snapshots_YYYY-MM-DD.jsonl / 미국: us_rank_snapshots_YYYY-MM-DD.jsonl(미국 동부 날짜)
+FILENAME_PATTERN = re.compile(r"^(?:us_)?rank_snapshots_(\d{4}-\d{2}-\d{2})\.jsonl$")
+
+
+# 파일 목록 정렬 키: 최신 날짜 먼저, 같은 날짜면 국내 먼저
+def _file_sort_key(name):
+    return (FILENAME_PATTERN.match(name).group(1), not name.startswith("us_"))
 
 
 class ViewerHandler(http.server.BaseHTTPRequestHandler):
@@ -46,6 +52,7 @@ class ViewerHandler(http.server.BaseHTTPRequestHandler):
         os.makedirs(DATA_DIR, exist_ok=True)
         names = sorted(
             (f for f in os.listdir(DATA_DIR) if FILENAME_PATTERN.match(f)),
+            key=_file_sort_key,
             reverse=True,
         )
         entries = []
@@ -96,7 +103,7 @@ if __name__ == "__main__":
     os.makedirs(DATA_DIR, exist_ok=True)
     with ThreadingHTTPServer(("", PORT), ViewerHandler) as httpd:
         print(f">>> 뷰어 서버 실행: http://localhost:{PORT}")
-        print(f">>> 노출 폴더: {DATA_DIR} (rank_snapshots_YYYY-MM-DD.jsonl 형식만 허용)")
+        print(f">>> 노출 폴더: {DATA_DIR} (국내 rank_snapshots_ / 미국 us_rank_snapshots_ + YYYY-MM-DD.jsonl 형식만 허용)")
         print(">>> 종료하려면 Ctrl+C")
         try:
             httpd.serve_forever()
