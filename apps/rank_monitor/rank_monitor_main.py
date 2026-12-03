@@ -40,18 +40,10 @@ NOTIFY_BLACKOUT_WINDOWS = [
 ]
 
 # ── 미국주식 실시간 종목 조회 순위(usa01980) ──
-# 국내와 같은 판정 로직을 쓰되, 시간 기준은 미국 동부시간(서머타임 자동 반영)이다.
-ET = ZoneInfo("America/New_York")
+# 판정 로직뿐 아니라 기록 시간·알림 제외 시간·일자 기준도 국내와 같다(한국시간).
 US_SVC_TYPE = "B286"                   # 30초 누적(B281:1분, B282:10분, B283:1시간, B284:당일)
 US_RANK_SIZE = 20                      # 국내와 같이 상위 20위로 비교
 US_MIN_RANK_SIZE = 10                  # 응답이 이보다 적으면 비교 기준으로 쓰지 않음
-US_RECORD_START = (4, 0)               # ET 04:00 프리마켓 시작
-US_RECORD_END = (20, 0)                # ET 20:00 애프터마켓 종료(미포함)
-# 프리마켓·정규장 시작 직후 1분은 노이즈가 많아 알림을 보내지 않는다(ET 기준).
-US_NOTIFY_BLACKOUT_WINDOWS = [
-    ((4, 0), (4, 1)),
-    ((9, 30), (9, 31)),
-]
 
 
 # 토큰이 만료/무효화되어 재발급이 필요함을 나타내는 예외
@@ -74,21 +66,6 @@ def is_recording_hours(now):
 def is_notify_blackout(now):
     current = (now.hour, now.minute)
     return any(start <= current < end for start, end in NOTIFY_BLACKOUT_WINDOWS)
-
-
-# 미국 동부시간 평일 04:00~20:00(프리·정규·애프터마켓)인지 확인하는 함수
-def is_us_recording_hours(now):
-    et = now.astimezone(ET)
-    if et.weekday() >= 5:
-        return False
-    return US_RECORD_START <= (et.hour, et.minute) < US_RECORD_END
-
-
-# 미국 프리마켓·정규장 시작 직후(ET) 알림 제외 시간대인지 확인하는 함수
-def is_us_notify_blackout(now):
-    et = now.astimezone(ET)
-    current = (et.hour, et.minute)
-    return any(start <= current < end for start, end in US_NOTIFY_BLACKOUT_WINDOWS)
 
 
 # .env 파일에서 지정한 key의 값을 읽어오는 함수
@@ -258,7 +235,7 @@ def notify_us_surge_alerts(alerts, size=US_RANK_SIZE):
         base_chgr = item.get("base_comp_chgr", "+0.00")
         lines.append(f"🟢 {rank}위 | {name}({code}) | {price} | {base_chgr}%")
 
-    lines.extend(alert_rule_lines("(미국 동부 04:00, 09:30 직후엔 1분간 탐지스킵)", size))
+    lines.extend(alert_rule_lines("(08:00, 09:00 직후엔 1분간 탐지스킵)", size))
     send_telegram_message("\n".join(lines))
 
 
@@ -269,7 +246,7 @@ def snapshot_file_for(date, prefix="rank_snapshots"):
 
 # 매 주기마다 조회한 전체 종목 스냅샷을 날짜별 JSONL 파일에 한 줄씩 추가 저장하는 함수
 # (임계값을 나중에 바꿔가며 검증할 수 있도록 원본 데이터를 그대로 남긴다)
-# 미국은 prefix='us_rank_snapshots', file_date=미국 동부 날짜로 따로 저장한다.
+# 미국은 prefix='us_rank_snapshots'로 따로 저장한다(일자는 국내와 같이 한국시간).
 def save_snapshot(now, curr_data, prefix="rank_snapshots", file_date=None):
     os.makedirs(SNAPSHOT_DIR, exist_ok=True)
     record = {"timestamp": now.isoformat(), "items": curr_data}
@@ -448,10 +425,10 @@ MARKET_CONFIGS = {
     },
     "us": {
         "label": "미국",
-        "is_recording": is_us_recording_hours,
-        "is_blackout": is_us_notify_blackout,
+        "is_recording": is_recording_hours,        # 국내와 같은 한국시간 평일 08:00~20:00
+        "is_blackout": is_notify_blackout,         # 국내와 같은 08:00, 09:00 직후 1분
         "fetch": lambda token: fetch_us_rank_list(token=token, data={"svc_type": US_SVC_TYPE}),
-        "session_date": lambda now: now.astimezone(ET).date(),   # 미국 거래일 기준으로 비교·저장
+        "session_date": lambda now: now.date(),   # 국내와 같은 한국시간 일자
         "snapshot_prefix": "us_rank_snapshots",
         "notify": lambda alerts, size: notify_us_surge_alerts(alerts, size),
         "format_price_text": format_usd,
@@ -519,11 +496,7 @@ if __name__ == "__main__":
         sys.exit(1)
 
     print(
-        f">>> 국내 기록 시간대: 한국시간 평일 {RECORD_START_HOUR:02d}:00 ~ {RECORD_END_HOUR:02d}:00"
-    )
-    print(
-        f">>> 미국 기록 시간대: 미국 동부시간 평일 {US_RECORD_START[0]:02d}:{US_RECORD_START[1]:02d}"
-        f" ~ {US_RECORD_END[0]:02d}:{US_RECORD_END[1]:02d} (서머타임 자동 반영)"
+        f">>> 기록 시간대(국내·미국 공통): 한국시간 평일 {RECORD_START_HOUR:02d}:00 ~ {RECORD_END_HOUR:02d}:00"
     )
     print(
         ">>> 대기 중... 매 분 01초 / 31초가 되면 조회를 시작합니다. (Ctrl+C로 종료)"

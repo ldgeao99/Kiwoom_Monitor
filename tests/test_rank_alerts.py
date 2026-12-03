@@ -128,25 +128,23 @@ class UsRankTests(unittest.TestCase):
                 patch.object(rank.time, 'sleep'):
             self.assertIsNone(rank.fetch_us_rank_list('token', {}))
 
-    def test_us_windows_follow_new_york_time_and_dst(self):
+    def test_us_windows_and_dates_match_domestic(self):
+        us, kr = rank.MARKET_CONFIGS['us'], rank.MARKET_CONFIGS['kr']
         kst = lambda text: datetime.fromisoformat(text + '+09:00')
-        # 겨울(EST, KST-14h)
-        self.assertTrue(rank.is_us_recording_hours(kst('2026-12-03T18:00:00')))    # ET 목 04:00
-        self.assertFalse(rank.is_us_recording_hours(kst('2026-12-03T17:59:00')))
-        self.assertTrue(rank.is_us_recording_hours(kst('2026-12-05T09:59:00')))    # ET 금 19:59(한국 토요일)
-        self.assertFalse(rank.is_us_recording_hours(kst('2026-12-05T10:00:00')))   # ET 금 20:00
-        self.assertFalse(rank.is_us_recording_hours(kst('2026-12-06T02:00:00')))   # ET 토
-        self.assertTrue(rank.is_us_notify_blackout(kst('2026-12-03T23:30:30')))    # ET 09:30
-        self.assertFalse(rank.is_us_notify_blackout(kst('2026-12-03T23:31:00')))
-        # 여름(EDT, KST-13h)
-        self.assertTrue(rank.is_us_recording_hours(kst('2026-07-01T17:00:00')))    # ET 04:00
-        self.assertFalse(rank.is_us_recording_hours(kst('2026-07-01T16:59:00')))
-        self.assertTrue(rank.is_us_notify_blackout(kst('2026-07-01T22:30:00')))    # ET 09:30
+        for text in ('2026-12-03T07:59:00', '2026-12-03T08:00:00', '2026-12-03T08:00:59', '2026-12-03T09:00:30',
+                     '2026-12-03T19:59:00', '2026-12-03T20:00:00', '2026-12-03T23:30:00', '2026-12-05T10:00:00'):
+            now = kst(text)
+            self.assertEqual(us['is_recording'](now), kr['is_recording'](now), text)
+            self.assertEqual(us['is_blackout'](now), kr['is_blackout'](now), text)
+            self.assertEqual(us['session_date'](now), kr['session_date'](now), text)
+        self.assertTrue(us['is_recording'](kst('2026-12-03T08:00:00')))
+        self.assertFalse(us['is_recording'](kst('2026-12-03T23:30:00')))     # 미국 정규장(한국 밤)은 감시 안 함
+        self.assertTrue(us['is_blackout'](kst('2026-12-03T09:00:30')))
 
     def test_us_cycle_uses_domestic_rules_and_us_message(self):
         import tempfile
         market, state = rank.MARKET_CONFIGS['us'], rank.new_market_state()
-        now = datetime.fromisoformat('2026-12-04T00:10:01+09:00')               # ET 12/03 10:10
+        now = datetime.fromisoformat('2026-12-03T10:10:01+09:00')
         with tempfile.TemporaryDirectory() as tmp, \
                 patch.object(rank, 'SNAPSHOT_DIR', tmp), \
                 patch.object(rank, 'send_telegram_message') as send:
@@ -155,7 +153,7 @@ class UsRankTests(unittest.TestCase):
             self.assertEqual([i['bigd_rank'] for i in sent], ['1', '2'])         # 첫 표본은 상위 2위 예외만
             message = send.call_args.args[0]
             self.assertTrue(message.startswith('🇺🇸 미국주식 조회순위 급등\n🟢 1위 | 미국1(U1) | $1,097.22 | +4.32%'))
-            self.assertIn('(미국 동부 04:00, 09:30 직후엔 1분간 탐지스킵)', message)
+            self.assertIn('(08:00, 09:00 직후엔 1분간 탐지스킵)', message)
             self.assertTrue((Path(tmp) / 'us_rank_snapshots_2026-12-03.jsonl').exists())
 
             nxt = us_raw(); nxt[2]['stk_cd'] = 'NEW'                             # 20위 밖 → 3위 신규 진입
@@ -163,9 +161,8 @@ class UsRankTests(unittest.TestCase):
                                              now + timedelta(seconds=30))
             self.assertEqual([i['stk_cd'] for i in sent], ['NEW'])               # 1·2위는 1시간 쿨다운
 
-            with patch.object(rank, 'is_us_notify_blackout', return_value=True):
-                market = dict(market, is_blackout=rank.is_us_notify_blackout)
-                self.assertEqual(rank.process_market_cycle(market, state, first, now), [])
+            blackout = datetime.fromisoformat('2026-12-03T09:00:31+09:00')
+            self.assertEqual(rank.process_market_cycle(market, state, first, blackout), [])
 
     def test_domestic_cycle_message_unchanged(self):
         import tempfile
