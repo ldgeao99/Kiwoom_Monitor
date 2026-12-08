@@ -1321,8 +1321,22 @@ def build_investor_close_message(now, market_key='kospi'):
         raise RuntimeError(f'{disp} 지수 데이터가 없습니다.')
     change_rate = to_number(irow.get('flu_rt'))
     index_line = f"{disp} {index_value:,.2f}p ({change_rate:+.2f}%)"
+    trade_value = format_trade_value(abs(to_number(irow.get('trde_prica'))))   # 단위: 백만원
+    if trade_value:
+        index_line += f"\n거래대금 {trade_value}"
     title = f"🟢 {disp} 투자자별 매매동향({now:%Y-%m-%d, %H:%M})"
     return title + '\n' + index_line + '\n\n<pre>' + escape('\n'.join(lines)) + '</pre>'
+
+
+def format_trade_value(million_won):
+    """백만원 단위 거래대금 → '12조 3,456억' / '8,765억'. 0이면 ''."""
+    eok = int(Decimal(str(million_won / 100)).quantize(Decimal('1'), rounding=ROUND_HALF_UP))
+    if eok <= 0:
+        return ''
+    jo, rest = divmod(eok, 10000)
+    if not jo:
+        return f'{rest:,}억'
+    return f'{jo}조 {rest:,}억' if rest else f'{jo}조'
 
 
 _investor_close_sent_day = None
