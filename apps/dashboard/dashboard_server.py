@@ -1360,93 +1360,99 @@ def maybe_send_investor_close(now):
     print(f'  → 투자자별 매매동향(코스피·코스닥) 전송({today} 16시)')
 
 
-# ── 미국 ETF 등락률 상위(usa20911) 텔레그램: 한국 평일 09:30, 10:00 ──
-US_ETF_TOP_SLOTS = ((9, 30), (10, 0))     # 각 슬롯 시작부터 30분 안에 성공할 때까지 재시도
-US_ETF_TOP_SIZE = 10
-US_ETF_TOP_MAX_PAGES = 5
-# 키움 API에 레버리지 제외 옵션이 없어 종목명으로 거른다(단일종목 레버리지 포함 전부 제외).
-_LEVERAGE_KR = re.compile(r'레버리지|울트라|(?<![\d.])(?:[2-9]|1\.\d+)배')
-_LEVERAGE_EN = re.compile(r'LEVERAGED|ULTRA|(?<![\d.])(?:[2-9]|1\.\d+)X\b', re.I)
+# ── 국내 ETF 등락률 상위(ka40004 ETF전체시세) 텔레그램: 거래일 09:30, 10:00 ──
+ETF_TOP_SLOTS = ((9, 30), (10, 0))     # 각 슬롯 시작부터 30분 안에 성공할 때까지 재시도
+ETF_TOP_SIZE = 10
+ETF_TOP_MAX_PAGES = 20
+# 키움 API에 레버리지 제외 옵션이 없어 배수(drng)와 종목명으로 거른다(단일종목 레버리지 포함 전부 제외).
+_LEVERAGE_NAME = re.compile(r'레버리지|울트라|(?<![\d.])(?:[2-9]|1\.\d+)\s*[X배]', re.I)
 
 
 def is_leveraged_etf(item):
-    return bool(_LEVERAGE_KR.search(item.get('stk_nm') or '')
-                or _LEVERAGE_EN.search(item.get('stk_enm') or ''))
+    if _LEVERAGE_NAME.search(item.get('stk_nm') or ''):
+        return True
+    try:
+        multiple = abs(float(str(item.get('drng') or '').replace(',', '')))
+    except ValueError:
+        return False
+    return 1 < multiple <= 10
 
 
-def fetch_us_etf_change_top(token, size=US_ETF_TOP_SIZE, max_pages=US_ETF_TOP_MAX_PAGES):
-    """usa20911(전일대비 등락률상위, ETF) 상승률 순으로 조회해 레버리지 제외 상위 size개."""
-    body = {'stex_tp': '0', 'etf_cat1': '', 'etf_cat2': '', 'sort_tp': '1', 'stk_cnd': '0',
-            'pric_cnd': '0', 'trde_prica_cnd': '0', 'trde_qty_tp': ''}
-    picked, cont_yn, next_key = [], 'N', ''
-    for _ in range(max_pages):
+def fetch_etf_change_top(token, size=ETF_TOP_SIZE, max_pages=ETF_TOP_MAX_PAGES):
+    """ka40004로 국내 ETF 전체 시세를 받아 레버리지 제외 후 등락률 상위 size개."""
+    body = {'txon_type': '0', 'navpre': '0', 'mngmcomp': '0000', 'txon_yn': '0',
+            'trace_idex': '0', 'stex_tp': '1'}
+    rows, cont_yn, next_key = [], 'N', ''
+    for page in range(max_pages):
+        if page:
+            time.sleep(0.2)
         headers = {'Content-Type': 'application/json;charset=UTF-8',
                    'authorization': f'Bearer {token}', 'cont-yn': cont_yn,
-                   'next-key': next_key, 'api-id': 'usa20911'}
-        resp = requests.post('https://api.kiwoom.com/api/us/rkinfo', headers=headers,
+                   'next-key': next_key, 'api-id': 'ka40004'}
+        resp = requests.post('https://api.kiwoom.com/api/dostk/etf', headers=headers,
                              json=body, timeout=15)
         resp.raise_for_status()
         data = resp.json()
         if data.get('return_code') not in (None, 0):
-            raise RuntimeError(f"미국 ETF 등락률 API 오류: {data.get('return_msg')}")
-        picked += [x for x in data.get('result_list') or [] if not is_leveraged_etf(x)]
-        if len(picked) >= size:
-            break
+            raise RuntimeError(f"ETF전체시세 API 오류: {data.get('return_msg')}")
+        rows += data.get('etfall_mrpr') or []
         cont_yn, next_key = resp.headers.get('cont-yn', 'N'), resp.headers.get('next-key', '')
         if cont_yn != 'Y' or not next_key:
             break
+    picked = [x for x in rows if x.get('stk_cd') and not is_leveraged_etf(x)]
     if not picked:
-        raise RuntimeError('미국 ETF 등락률 데이터가 비어 있습니다.')
+        raise RuntimeError('국내 ETF 시세 데이터가 비어 있습니다.')
+    picked.sort(key=lambda x: to_number(x.get('pre_rt')), reverse=True)
     return picked[:size]
 
 
-def build_us_etf_top_message(now, items):
-    lines = [f"🇺🇸 미국 ETF 등락률 상위 ({now:%Y-%m-%d, %H:%M})",
-             '기준: 전일 대비 상승률 · 레버리지(단일종목 포함) 제외', '']
+def build_etf_top_message(now, items):
+    lines = [f"🇰🇷 국내 ETF 등락률 상위 ({now:%Y-%m-%d, %H:%M})", '']
     for i, x in enumerate(items, 1):
-        price = abs(to_number(x.get('cur_prc')))
-        rate = to_number(x.get('flu_rt'))
-        lines.append(f"{i:>2}위 | {x.get('stk_nm') or x.get('stk_enm')}({x.get('stk_cd')}) | "
-                     f"${price:,.2f} | {rate:+.2f}%")
+        price = abs(to_number(x.get('close_pric')))
+        rate = to_number(x.get('pre_rt'))
+        lines.append(f"{i:>2}위 | {x.get('stk_nm')}({x.get('stk_cd')}) | "
+                     f"{price:,.0f}원 | {rate:+.2f}%")
+    lines += ['', '기준: 전일 대비 상승률 · 레버리지(단일종목 포함) 제외']
     return '\n'.join(lines)
 
 
-_us_etf_top_sent = set()
+_etf_top_sent = set()
 
 
-def maybe_send_us_etf_top(now):
-    """한국 평일 09:30·10:00 발송; 슬롯 30분 안 실패 재시도, 재시작 중복 방지."""
+def maybe_send_etf_top(now):
+    """거래일 09:30·10:00 발송; 슬롯 30분 안 실패 재시도, 재시작 중복 방지."""
     now = now.astimezone(KST)
-    if now.weekday() >= 5:
+    if now.weekday() >= 5 or is_market_holiday(now):
         return
     minutes = now.hour * 60 + now.minute
-    slot = next((f'{h:02d}:{m:02d}' for h, m in US_ETF_TOP_SLOTS
+    slot = next((f'{h:02d}:{m:02d}' for h, m in ETF_TOP_SLOTS
                  if 0 <= minutes - (h * 60 + m) < 30), None)
     if slot is None:
         return
     key = f"{now:%Y-%m-%d} {slot}"
-    if key in _us_etf_top_sent:
+    if key in _etf_top_sent:
         return
-    sent_path = os.path.join(DATA_DIR, '.us_etf_top_sent')
+    sent_path = os.path.join(DATA_DIR, '.etf_top_sent')
     try:
         with open(sent_path, encoding='utf-8') as f:
-            _us_etf_top_sent.update(f.read().split('\n'))
+            _etf_top_sent.update(f.read().split('\n'))
     except FileNotFoundError:
         pass
-    if key in _us_etf_top_sent or not TELEGRAM_BOT_TOKEN or not TELEGRAM_CHAT_ID:
+    if key in _etf_top_sent or not TELEGRAM_BOT_TOKEN or not TELEGRAM_CHAT_ID:
         return
     token = cached_token()
     if not token:
         raise RuntimeError('인증 실패')
-    message = build_us_etf_top_message(now, fetch_us_etf_change_top(token))
+    message = build_etf_top_message(now, fetch_etf_change_top(token))
     if not send_telegram_message(message):
         return
-    _us_etf_top_sent.add(key)
-    today = [k for k in _us_etf_top_sent if k.startswith(f"{now:%Y-%m-%d}")]
+    _etf_top_sent.add(key)
+    today = [k for k in _etf_top_sent if k.startswith(f"{now:%Y-%m-%d}")]
     with open(sent_path + '.tmp', 'w', encoding='utf-8') as f:
         f.write('\n'.join(sorted(today)))
     os.replace(sent_path + '.tmp', sent_path)
-    print(f'  → 미국 ETF 등락률 상위 전송({key})')
+    print(f'  → 국내 ETF 등락률 상위 전송({key})')
 
 
 def investor_close_scheduler():
@@ -1457,9 +1463,9 @@ def investor_close_scheduler():
         except Exception as e:
             print(f'[코스피 투자자별 매매동향 알림 실패] {e}')
         try:
-            maybe_send_us_etf_top(now_kst())
+            maybe_send_etf_top(now_kst())
         except Exception as e:
-            print(f'[미국 ETF 등락률 상위 알림 실패] {e}')
+            print(f'[국내 ETF 등락률 상위 알림 실패] {e}')
         sleep_to_next_boundary(60)
 
 
