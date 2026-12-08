@@ -1409,10 +1409,8 @@ def fetch_etf_change_top(token, size=ETF_TOP_SIZE, max_pages=ETF_TOP_MAX_PAGES):
 def build_etf_top_message(now, items):
     lines = [f"🟢 🇰🇷 국내 ETF 등락률 상위 ({now:%Y-%m-%d, %H:%M})", '']
     for i, x in enumerate(items, 1):
-        price = abs(to_number(x.get('close_pric')))
         rate = to_number(x.get('pre_rt'))
-        lines.append(f"{i:>2}위 | {x.get('stk_nm')}({x.get('stk_cd')}) | "
-                     f"{price:,.0f}원 | {rate:+.2f}%")
+        lines.append(f"{i:>2}위 | {x.get('stk_nm')}({x.get('stk_cd')}) | {rate:+.2f}%")
     lines += ['', '기준: 전일 대비 상승률 · 레버리지(단일종목 포함) 제외']
     return '\n'.join(lines)
 
