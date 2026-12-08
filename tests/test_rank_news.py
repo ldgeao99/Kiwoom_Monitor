@@ -7,8 +7,8 @@ from test_rank_alerts import rank
 NOW = datetime.fromisoformat('2026-12-09T10:00:00+09:00')
 
 
-def resp(items):
-    r = Mock()
+def resp(items, status=200):
+    r = Mock(status_code=status, text='{"errorCode":"024"}')
     r.json.return_value = {'items': items}
     return r
 
@@ -31,6 +31,24 @@ class RankNewsTests(unittest.TestCase):
         self.assertEqual([n['minutes_ago'] for n in news], [5, 30, 60])
         self.assertEqual(get.call_args.kwargs['params']['query'], '"삼성전자"')
         self.assertEqual(get.call_args.kwargs['params']['sort'], 'date')
+
+    def test_hub_first_then_legacy_fallback_is_remembered(self):
+        item = [art('기사', 'Wed, 09 Dec 2026 09:55:00 +0900')]
+        with patch.object(rank, 'NAVER_CLIENT_ID', 'i'), patch.object(rank, 'NAVER_CLIENT_SECRET', 's'), \
+                patch.object(rank, '_news_endpoint_index', 0), \
+                patch.object(rank.requests, 'get', return_value=resp(item)) as get:
+            self.assertEqual(len(rank.fetch_recent_news('삼성전자', NOW)), 1)
+            self.assertIn('naverapihub.apigw.ntruss.com', get.call_args.args[0])
+            self.assertEqual(get.call_args.kwargs['headers'],
+                             {'X-NCP-APIGW-API-KEY-ID': 'i', 'X-NCP-APIGW-API-KEY': 's'})
+            get.side_effect = [resp([], 401), resp(item)]       # HUB 거부 → Legacy 성공
+            self.assertEqual(len(rank.fetch_recent_news('삼성전자', NOW)), 1)
+            self.assertIn('openapi.naver.com', get.call_args.args[0])
+            get.side_effect = None
+            rank.fetch_recent_news('삼성전자', NOW)                # 성공한 방식을 먼저 사용
+            self.assertIn('openapi.naver.com', get.call_args.args[0])
+            get.return_value = resp([], 401)
+            self.assertIsNone(rank.fetch_recent_news('삼성전자', NOW))   # 둘 다 거부
 
     def test_no_keys_or_failure_returns_none(self):
         with patch.object(rank, 'NAVER_CLIENT_ID', None):

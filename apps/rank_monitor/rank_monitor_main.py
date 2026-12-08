@@ -197,6 +197,15 @@ def filter_alert_cooldown(alerts, last_alert_time_by_code, now):
 
 # 급등 종목 리스트를 하나의 텔레그램 메시지로 묶어서 전송하는 함수
 _TAG = re.compile(r"<[^>]+>")
+# 네이버 뉴스 검색 호출 방식: NAVER API HUB(네이버 클라우드 키) 우선, 개발자센터(Legacy) 키 대체.
+# 인증 실패(401/403) 시 다른 방식을 시도하고, 성공한 방식을 기억해 다음부터 먼저 쓴다.
+NEWS_ENDPOINTS = [
+    ("https://naverapihub.apigw.ntruss.com/search/v1/news",
+     "X-NCP-APIGW-API-KEY-ID", "X-NCP-APIGW-API-KEY"),
+    ("https://openapi.naver.com/v1/search/news.json",
+     "X-Naver-Client-Id", "X-Naver-Client-Secret"),
+]
+_news_endpoint_index = 0
 
 
 # 네이버 뉴스 검색 API로 종목명이 들어간 최근 NEWS_WINDOW_MINUTES분 이내 기사를 최신순으로 반환.
@@ -205,16 +214,27 @@ def fetch_recent_news(name, now=None, window_minutes=NEWS_WINDOW_MINUTES, limit=
     if not NAVER_CLIENT_ID or not NAVER_CLIENT_SECRET or not name:
         return None
     now = now or datetime.now(KST)
-    try:
-        response = requests.get(
-            "https://openapi.naver.com/v1/search/news.json",
-            headers={"X-Naver-Client-Id": NAVER_CLIENT_ID,
-                     "X-Naver-Client-Secret": NAVER_CLIENT_SECRET},
-            params={"query": f'"{name}"', "display": 30, "sort": "date"}, timeout=5)
-        response.raise_for_status()
-        raw_items = response.json().get("items") or []
-    except Exception as e:
-        print(f"[뉴스 검색 실패] {name}: {e}")
+    params = {"query": f'"{name}"', "display": 30, "sort": "date"}
+    global _news_endpoint_index
+    order = NEWS_ENDPOINTS[_news_endpoint_index:] + NEWS_ENDPOINTS[:_news_endpoint_index]
+    raw_items, errors = None, []
+    for url, id_header, secret_header in order:
+        try:
+            response = requests.get(url, headers={id_header: NAVER_CLIENT_ID,
+                                                  secret_header: NAVER_CLIENT_SECRET},
+                                    params=params, timeout=5)
+            if response.status_code in (401, 403):     # 이 방식의 키가 아님 → 다른 방식 시도
+                errors.append(f"{url} {response.status_code} {response.text[:120]}")
+                continue
+            response.raise_for_status()
+            raw_items = response.json().get("items") or []
+            _news_endpoint_index = NEWS_ENDPOINTS.index((url, id_header, secret_header))
+            break
+        except Exception as e:
+            errors.append(f"{url} {e}")
+            break
+    if raw_items is None:
+        print(f"[뉴스 검색 실패] {name}: {' / '.join(errors)}")
         return None
     cutoff = now - timedelta(minutes=window_minutes)
     news = []
