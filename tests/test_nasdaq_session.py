@@ -50,6 +50,8 @@ class NasdaqSessionTests(unittest.TestCase):
             server.maybe_check_nasdaq_reversal(now)
             self.assertEqual(send.call_count, 1)
             self.assertIn('나스닥100선물 상승', send.call_args.args[0])
+            self.assertRegex(send.call_args.args[0],
+                             r'\n08:11 현재 [+-]\d+\.\d\d%\(최저점 [+-]\d+\.\d\d%\)\n\n대비 \+')
             server.maybe_check_nasdaq_reversal(now)
             self.assertEqual(send.call_count, 1)
             display = server.get_nasdaq_display()
