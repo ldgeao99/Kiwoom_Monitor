@@ -214,7 +214,7 @@ def fetch_recent_news(name, now=None, window_minutes=NEWS_WINDOW_MINUTES, limit=
     if not NAVER_CLIENT_ID or not NAVER_CLIENT_SECRET or not name:
         return None
     now = now or datetime.now(KST)
-    params = {"query": f'"{name}"', "display": 30, "sort": "date"}
+    params = {"query": f'"{name}"', "display": 100, "sort": "date"}
     global _news_endpoint_index
     order = NEWS_ENDPOINTS[_news_endpoint_index:] + NEWS_ENDPOINTS[:_news_endpoint_index]
     raw_items, errors = None, []
@@ -237,6 +237,7 @@ def fetch_recent_news(name, now=None, window_minutes=NEWS_WINDOW_MINUTES, limit=
         print(f"[뉴스 검색 실패] {name}: {' / '.join(errors)}")
         return None
     cutoff = now - timedelta(minutes=window_minutes)
+    name_key = name.replace(" ", "").lower()
     news = []
     for raw in raw_items:
         try:
@@ -247,6 +248,9 @@ def fetch_recent_news(name, now=None, window_minutes=NEWS_WINDOW_MINUTES, limit=
             continue
         title = unescape(_TAG.sub("", raw.get("title", ""))).strip()
         link = raw.get("link") or raw.get("originallink") or ""
+        # 본문에만 잠깐 언급된 기사는 제외: 제목에 종목명이 있어야 한다(공백·대소문자 무시).
+        if name_key not in title.replace(" ", "").lower():
+            continue
         if title and link:
             minutes = max(0, int((now - published).total_seconds() // 60))
             news.append({"title": title, "link": link, "minutes_ago": minutes})

@@ -20,20 +20,21 @@ def art(title, pub, link='https://n.news.naver.com/a'):
 class RankNewsTests(unittest.TestCase):
     def test_only_last_hour_latest_three(self):
         items = [art('<b>삼성전자</b> 특징주 &quot;급등&quot;', 'Wed, 09 Dec 2026 09:55:00 +0900'),
-                 art('두번째', 'Wed, 09 Dec 2026 09:30:00 +0900'),
-                 art('세번째', 'Wed, 09 Dec 2026 09:00:00 +0900'),
-                 art('오래됨', 'Wed, 09 Dec 2026 08:59:00 +0900'),
-                 art('네번째', 'Wed, 09 Dec 2026 09:10:00 +0900')]
+                 art('본문에만 언급된 기사', 'Wed, 09 Dec 2026 09:50:00 +0900'),
+                 art('삼성 전자 두번째', 'Wed, 09 Dec 2026 09:30:00 +0900'),
+                 art('삼성전자 세번째', 'Wed, 09 Dec 2026 09:00:00 +0900'),
+                 art('삼성전자 오래됨', 'Wed, 09 Dec 2026 08:59:00 +0900'),
+                 art('삼성전자 네번째', 'Wed, 09 Dec 2026 09:10:00 +0900')]
         with patch.object(rank, 'NAVER_CLIENT_ID', 'i'), patch.object(rank, 'NAVER_CLIENT_SECRET', 's'), \
                 patch.object(rank.requests, 'get', return_value=resp(items)) as get:
             news = rank.fetch_recent_news('삼성전자', NOW)
-        self.assertEqual([n['title'] for n in news], ['삼성전자 특징주 "급등"', '두번째', '세번째'])
+        self.assertEqual([n['title'] for n in news], ['삼성전자 특징주 "급등"', '삼성 전자 두번째', '삼성전자 세번째'])
         self.assertEqual([n['minutes_ago'] for n in news], [5, 30, 60])
         self.assertEqual(get.call_args.kwargs['params']['query'], '"삼성전자"')
         self.assertEqual(get.call_args.kwargs['params']['sort'], 'date')
 
     def test_hub_first_then_legacy_fallback_is_remembered(self):
-        item = [art('기사', 'Wed, 09 Dec 2026 09:55:00 +0900')]
+        item = [art('삼성전자 기사', 'Wed, 09 Dec 2026 09:55:00 +0900')]
         with patch.object(rank, 'NAVER_CLIENT_ID', 'i'), patch.object(rank, 'NAVER_CLIENT_SECRET', 's'), \
                 patch.object(rank, '_news_endpoint_index', 0), \
                 patch.object(rank.requests, 'get', return_value=resp(item)) as get:
