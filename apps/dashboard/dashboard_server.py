@@ -471,9 +471,9 @@ def poll_once(token, market):
         head = '🟢' if direction == 'up' else '🔴'
         word = '상승' if direction == 'up' else '하락'
         send_telegram_message(f"{head} [{market['name']}] 외국인 순매수 {word}\n"
-                              f"{record['t'][:5]}  이전 {prev_v:+,}억 · 현재 {cur_v:+,}억\n"
+                              f"{record['t'][:5]}  현재 {cur_v:+,}억 (이전 {prev_v:+,}억)\n"
                               f"\n({ALERT_STEP:,}억 단위 변동 알림)")
-        print(f"  → 텔레그램: {market['name']} {word} 이전 {prev_v:+,} 현재 {cur_v:+,}")
+        print(f"  → 텔레그램: {market['name']} {word} 현재 {cur_v:+,} (이전 {prev_v:+,})")
 
     # --- 지수 시가 돌파/이탈 알림 (지수가 있을 때만) ---
     if record.get('idx') is not None:
