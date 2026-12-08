@@ -2,8 +2,11 @@
 import json
 import os
 import sys
+import re
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
+from email.utils import parsedate_to_datetime
+from html import escape, unescape
 from zoneinfo import ZoneInfo
 import requests
 
@@ -86,16 +89,24 @@ def load_env_value(key):
 
 TELEGRAM_BOT_TOKEN = load_env_value("TELEGRAM_BOT_TOKEN")
 TELEGRAM_CHAT_ID = load_env_value("TELEGRAM_CHAT_ID")
+# 네이버 검색 API(developers.naver.com) 키. 없으면 뉴스 첨부를 건너뛴다.
+NAVER_CLIENT_ID = load_env_value("NAVER_CLIENT_ID")
+NAVER_CLIENT_SECRET = load_env_value("NAVER_CLIENT_SECRET")
+NEWS_WINDOW_MINUTES = 60
+NEWS_MAX_ITEMS = 3
 
 
 # 텔레그램으로 메시지를 전송하는 함수
-def send_telegram_message(text):
+def send_telegram_message(text, parse_mode=None):
     if not TELEGRAM_BOT_TOKEN or not TELEGRAM_CHAT_ID:
         print("[텔레그램] TELEGRAM_BOT_TOKEN/TELEGRAM_CHAT_ID가 설정되지 않아 메시지를 보내지 않습니다.")
         return
     url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage"
+    payload = {"chat_id": TELEGRAM_CHAT_ID, "text": text}
+    if parse_mode:
+        payload.update(parse_mode=parse_mode, disable_web_page_preview=True)
     try:
-        response = requests.post(url, json={"chat_id": TELEGRAM_CHAT_ID, "text": text})
+        response = requests.post(url, json=payload)
         if response.status_code != 200:
             print(f"[텔레그램 에러] HTTP {response.status_code} - {response.text}")
     except Exception as e:
@@ -185,7 +196,55 @@ def filter_alert_cooldown(alerts, last_alert_time_by_code, now):
 
 
 # 급등 종목 리스트를 하나의 텔레그램 메시지로 묶어서 전송하는 함수
-def notify_surge_alerts(alerts):
+_TAG = re.compile(r"<[^>]+>")
+
+
+# 네이버 뉴스 검색 API로 종목명이 들어간 최근 NEWS_WINDOW_MINUTES분 이내 기사를 최신순으로 반환.
+# 키가 없으면 None(뉴스 줄 자체를 생략), 조회 실패 시에도 None으로 알림 발송은 막지 않는다.
+def fetch_recent_news(name, now=None, window_minutes=NEWS_WINDOW_MINUTES, limit=NEWS_MAX_ITEMS):
+    if not NAVER_CLIENT_ID or not NAVER_CLIENT_SECRET or not name:
+        return None
+    now = now or datetime.now(KST)
+    try:
+        response = requests.get(
+            "https://openapi.naver.com/v1/search/news.json",
+            headers={"X-Naver-Client-Id": NAVER_CLIENT_ID,
+                     "X-Naver-Client-Secret": NAVER_CLIENT_SECRET},
+            params={"query": f'"{name}"', "display": 30, "sort": "date"}, timeout=5)
+        response.raise_for_status()
+        raw_items = response.json().get("items") or []
+    except Exception as e:
+        print(f"[뉴스 검색 실패] {name}: {e}")
+        return None
+    cutoff = now - timedelta(minutes=window_minutes)
+    news = []
+    for raw in raw_items:
+        try:
+            published = parsedate_to_datetime(raw.get("pubDate", ""))
+        except (TypeError, ValueError):
+            continue
+        if not (cutoff <= published <= now + timedelta(minutes=5)):
+            continue
+        title = unescape(_TAG.sub("", raw.get("title", ""))).strip()
+        link = raw.get("link") or raw.get("originallink") or ""
+        if title and link:
+            minutes = max(0, int((now - published).total_seconds() // 60))
+            news.append({"title": title, "link": link, "minutes_ago": minutes})
+        if len(news) >= limit:
+            break
+    return news
+
+
+def format_news_lines(news):
+    if news is None:
+        return []
+    if not news:
+        return [f"   📰 {NEWS_WINDOW_MINUTES // 60}시간 내 뉴스 없음"]
+    return [f'   📰 <a href="{escape(n["link"])}">{escape(n["title"])}</a> ({n["minutes_ago"]}분 전)'
+            for n in news]
+
+
+def notify_surge_alerts(alerts, now=None):
     if not alerts:
         return
 
@@ -195,10 +254,11 @@ def notify_surge_alerts(alerts):
         rank = item.get("bigd_rank", "")
         price = format_price(item.get("past_curr_prc", "0"))
         base_chgr = item.get("base_comp_chgr", "0.00")
-        lines.append(f"🟢 {rank}위 | {name} | {price}원 | {base_chgr}%")
+        lines.append(escape(f"🟢 {rank}위 | {name} | {price}원 | {base_chgr}%"))
+        lines.extend(format_news_lines(fetch_recent_news(name, now)))
 
-    lines.extend(alert_rule_lines("(08:00, 09:00 직후엔 1분간 탐지스킵)"))
-    send_telegram_message("\n".join(lines))
+    lines.extend(escape(line) for line in alert_rule_lines("(08:00, 09:00 직후엔 1분간 탐지스킵)"))
+    send_telegram_message("\n".join(lines), parse_mode="HTML")
 
 
 # 국내·미국 급등 알림 공통 안내 문구(탐지스킵 문구만 시장별로 다름)
