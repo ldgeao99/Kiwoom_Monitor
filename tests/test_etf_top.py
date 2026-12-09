@@ -62,24 +62,36 @@ class EtfTopScheduleTests(unittest.TestCase):
         return datetime.fromisoformat(s + '+09:00')
 
     def test_two_slots_trading_days_and_dedup(self):
-        for t in ('2026-12-09T09:19', '2026-12-09T10:30', '2026-12-12T09:20',
+        for t in ('2026-12-09T09:09', '2026-12-09T10:30', '2026-12-12T09:20',
                   '2026-12-25T09:20'):
             server.maybe_send_etf_top(self.at(t))
         self.send.assert_not_called()
-        server.maybe_send_etf_top(self.at('2026-12-09T09:20'))
-        server.maybe_send_etf_top(self.at('2026-12-09T09:35'))
+        server.maybe_send_etf_top(self.at('2026-12-09T09:10'))
+        server.maybe_send_etf_top(self.at('2026-12-09T09:15'))
         self.assertEqual(self.send.call_count, 1)
+        server.maybe_send_etf_top(self.at('2026-12-09T09:20'))     # 09:10 발송 후에도 09:20 회차 발송
+        server.maybe_send_etf_top(self.at('2026-12-09T09:35'))
+        self.assertEqual(self.send.call_count, 2)
         msg = self.send.call_args.args[0]
         self.assertTrue(msg.startswith('🟢 🇰🇷 국내 ETF 등락률 상위 (2026-12-09, 09:20)\n\n'))
         self.assertIn(' 1위 | KODEX 반도체(091160) | +6.84%', msg)
         self.assertTrue(msg.endswith('\n\n기준: 전일 대비 상승률 · 레버리지(단일종목 포함) 제외'))
         server._etf_top_sent.clear()          # 재시작 가정: 파일로 중복 방지
         server.maybe_send_etf_top(self.at('2026-12-09T09:45'))
-        self.assertEqual(self.send.call_count, 1)
-        server.maybe_send_etf_top(self.at('2026-12-09T10:00'))
         self.assertEqual(self.send.call_count, 2)
+        server.maybe_send_etf_top(self.at('2026-12-09T10:00'))
+        self.assertEqual(self.send.call_count, 3)
         state = (Path(self.temp.name) / '.etf_top_sent').read_text().split('\n')
-        self.assertEqual(state, ['2026-12-09 09:20', '2026-12-09 10:00'])
+        self.assertEqual(state, ['2026-12-09 09:10', '2026-12-09 09:20', '2026-12-09 10:00'])
+
+    def test_failed_slot_retry_stops_at_next_slot(self):
+        self.send.return_value = False
+        server.maybe_send_etf_top(self.at('2026-12-09T09:10'))
+        server.maybe_send_etf_top(self.at('2026-12-09T09:19'))
+        self.send.return_value = True
+        server.maybe_send_etf_top(self.at('2026-12-09T09:20'))
+        self.assertEqual(self.send.call_count, 3)
+        self.assertEqual(server._etf_top_sent, {'2026-12-09 09:20'})
 
     def test_failed_send_retries(self):
         self.send.side_effect = [False, True]
