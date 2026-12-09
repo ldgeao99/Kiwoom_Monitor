@@ -1371,8 +1371,8 @@ def maybe_send_investor_close(now):
     print(f'  → 투자자별 매매동향(코스피·코스닥) 전송({today} 16시)')
 
 
-# ── 국내 ETF 등락률 상위(ka40004 ETF전체시세) 텔레그램: 거래일 09:30, 10:00 ──
-ETF_TOP_SLOTS = ((9, 30), (10, 0))     # 각 슬롯 시작부터 30분 안에 성공할 때까지 재시도
+# ── 국내 ETF 등락률 상위(ka40004 ETF전체시세) 텔레그램: 거래일 09:20, 10:00 ──
+ETF_TOP_SLOTS = ((9, 20), (10, 0))     # 각 슬롯 시작부터 30분 안에 성공할 때까지 재시도
 ETF_TOP_SIZE = 10
 ETF_TOP_MAX_PAGES = 20
 # 키움 API에 레버리지 제외 옵션이 없어 배수(drng)와 종목명으로 거른다(단일종목 레버리지 포함 전부 제외).
@@ -1430,7 +1430,7 @@ _etf_top_sent = set()
 
 
 def maybe_send_etf_top(now):
-    """거래일 09:30·10:00 발송; 슬롯 30분 안 실패 재시도, 재시작 중복 방지."""
+    """거래일 09:20·10:00 발송; 슬롯 30분 안 실패 재시도, 재시작 중복 방지."""
     now = now.astimezone(KST)
     if now.weekday() >= 5 or is_market_holiday(now):
         return
