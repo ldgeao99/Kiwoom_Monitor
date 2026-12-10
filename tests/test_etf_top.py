@@ -39,7 +39,7 @@ class EtfTopFetchTests(unittest.TestCase):
             self.assertFalse(server.is_us_etf({'stk_nm': nm, 'trace_idex_nm': idx}), (nm, idx))
 
     def test_all_pages_filtered_and_sorted(self):
-        page1 = [item('L1', 'KODEX 레버리지', '+9.00'), item('U1', 'TIGER 미국나스닥100', '+8.00')] + \
+        page1 = [item('L1', 'KODEX 레버리지', '+9.00')] + \
                 [item(f'A{i}', 'ETF', f'+{i}.00') for i in range(6)]
         page2 = [item(f'B{i}', 'ETF', f'+{i}.50') for i in range(6)] + [item('', '', '+99')]
         with patch.object(server.time, 'sleep'), \
@@ -50,6 +50,23 @@ class EtfTopFetchTests(unittest.TestCase):
                          ['B5', 'A5', 'B4', 'A4', 'B3', 'A3', 'B2', 'A2', 'B1', 'A1'])
         self.assertEqual(post.call_args.kwargs['headers']['next-key'], 'k1')
         self.assertEqual(post.call_args.kwargs['headers']['api-id'], 'ka40004')
+
+
+class EtfQuotesWebTests(unittest.TestCase):
+    def test_us_flag_for_web_filter(self):
+        rows = [{'stk_cd': '360750', 'stk_nm': 'TIGER 미국S&P500', 'trace_idex_nm': 'S&P 500',
+                 'close_pric': '20000', 'pre_rt': '+1.00', 'trde_qty': '10'},
+                {'stk_cd': '091160', 'stk_nm': 'KODEX 반도체', 'trace_idex_nm': 'KRX 반도체',
+                 'close_pric': '30000', 'pre_rt': '+2.00', 'trde_qty': '10'},
+                {'stk_cd': '999999', 'stk_nm': '어떤 ETF', 'trace_idex_nm': 'NYSE FANG+ Index',
+                 'close_pric': '10000', 'pre_rt': '-1.00', 'trde_qty': '10'}]
+        with patch.object(server, '_etf_quotes_cache', {'ts': 0, 'data': None}), \
+                patch.object(server, 'cached_token', return_value='t'), \
+                patch.object(server.requests, 'post', return_value=response(rows)):
+            data = server.build_etf_quotes()
+        self.assertEqual({x['code']: x['us'] for x in data['items']},
+                         {'360750': True, '091160': False, '999999': True})
+        self.assertNotIn('tracking_name', data['items'][0])
 
 
 class EtfTopScheduleTests(unittest.TestCase):
@@ -86,7 +103,7 @@ class EtfTopScheduleTests(unittest.TestCase):
         msg = self.send.call_args.args[0]
         self.assertTrue(msg.startswith('🟢 🇰🇷 국내 ETF 등락률 상위 (2026-12-09, 09:20)\n\n'))
         self.assertIn(' 1위 | KODEX 반도체(091160) | +6.84%', msg)
-        self.assertTrue(msg.endswith('\n\n기준: 전일 대비 상승률 · 레버리지(단일종목 포함)·미국 제외'))
+        self.assertTrue(msg.endswith('\n\n기준: 전일 대비 상승률 · 레버리지(단일종목 포함) 제외'))
         server._etf_top_sent.clear()          # 재시작 가정: 파일로 중복 방지
         server.maybe_send_etf_top(self.at('2026-12-09T09:45'))
         self.assertEqual(self.send.call_count, 2)

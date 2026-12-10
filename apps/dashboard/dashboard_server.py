@@ -1389,7 +1389,7 @@ def is_leveraged_etf(item):
     return 1 < multiple <= 10
 
 
-# 미국 자산 ETF도 API 옵션이 없어 종목명·추적지수명으로 거른다.
+# 웹 'ETF 전체 등락률'의 미국 제외 필터: API 옵션이 없어 종목명·추적지수명으로 판별한다.
 _US_ETF_NAME = re.compile(
     r'미국|나스닥|S&P|다우|필라델피아|뉴욕|월가|실리콘밸리|빅테크|FANG|'
     r'테슬라|애플|엔비디아|마이크로소프트|아마존|알파벳|구글|브로드컴|팔란티어|'
@@ -1402,7 +1402,7 @@ def is_us_etf(item):
 
 
 def fetch_etf_change_top(token, size=ETF_TOP_SIZE, max_pages=ETF_TOP_MAX_PAGES):
-    """ka40004로 국내 ETF 전체 시세를 받아 레버리지·미국 제외 후 등락률 상위 size개."""
+    """ka40004로 국내 ETF 전체 시세를 받아 레버리지 제외 후 등락률 상위 size개."""
     body = {'txon_type': '0', 'navpre': '0', 'mngmcomp': '0000', 'txon_yn': '0',
             'trace_idex': '0', 'stex_tp': '1'}
     rows, cont_yn, next_key = [], 'N', ''
@@ -1422,8 +1422,7 @@ def fetch_etf_change_top(token, size=ETF_TOP_SIZE, max_pages=ETF_TOP_MAX_PAGES):
         cont_yn, next_key = resp.headers.get('cont-yn', 'N'), resp.headers.get('next-key', '')
         if cont_yn != 'Y' or not next_key:
             break
-    picked = [x for x in rows
-              if x.get('stk_cd') and not is_leveraged_etf(x) and not is_us_etf(x)]
+    picked = [x for x in rows if x.get('stk_cd') and not is_leveraged_etf(x)]
     if not picked:
         raise RuntimeError('국내 ETF 시세 데이터가 비어 있습니다.')
     picked.sort(key=lambda x: to_number(x.get('pre_rt')), reverse=True)
@@ -1435,7 +1434,7 @@ def build_etf_top_message(now, items):
     for i, x in enumerate(items, 1):
         rate = to_number(x.get('pre_rt'))
         lines.append(f"{i:>2}위 | {x.get('stk_nm')}({x.get('stk_cd')}) | {rate:+.2f}%")
-    lines += ['', '기준: 전일 대비 상승률 · 레버리지(단일종목 포함)·미국 제외']
+    lines += ['', '기준: 전일 대비 상승률 · 레버리지(단일종목 포함) 제외']
     return '\n'.join(lines)
 
 
@@ -1848,7 +1847,9 @@ def build_etf_quotes():
                 time.sleep(0.5)
             stock_names = {re.sub(r'[^0-9A-Z가-힣]', '', name.upper()) for code,name in (_stock_items.get('items') or [])}
             for item in items.values():
-                item['single_stock_leverage'] = is_single_stock_leverage(item['name'], item.pop('tracking_name'), stock_names)
+                tracking = item.pop('tracking_name')
+                item['us'] = is_us_etf({'stk_nm': item['name'], 'trace_idex_nm': tracking})
+                item['single_stock_leverage'] = is_single_stock_leverage(item['name'], tracking, stock_names)
             return {'items':sorted(items.values(),key=lambda item:(-item['flu'],item['code']))}
         try:
             data = request_all(cached_token())
