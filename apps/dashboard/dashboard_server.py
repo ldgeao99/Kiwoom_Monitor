@@ -1389,7 +1389,7 @@ def is_leveraged_etf(item):
     return 1 < multiple <= 10
 
 
-# 웹 'ETF 전체 등락률'의 해외 제외 필터: 종목명에 아래 키워드가 있으면 해외 ETF로 본다.
+# ETF 해외 제외 필터(웹 'ETF 전체 등락률'·텔레그램 공통): 종목명에 아래 키워드가 있으면 해외 ETF로 본다.
 _OVERSEAS_ETF_NAME = re.compile(r'미국|글로벌|차이나')
 
 
@@ -1398,7 +1398,7 @@ def is_overseas_etf(name):
 
 
 def fetch_etf_change_top(token, size=ETF_TOP_SIZE, max_pages=ETF_TOP_MAX_PAGES):
-    """ka40004로 국내 ETF 전체 시세를 받아 레버리지 제외 후 등락률 상위 size개."""
+    """ka40004로 국내 ETF 전체 시세를 받아 레버리지·해외 제외 후 등락률 상위 size개."""
     body = {'txon_type': '0', 'navpre': '0', 'mngmcomp': '0000', 'txon_yn': '0',
             'trace_idex': '0', 'stex_tp': '1'}
     rows, cont_yn, next_key = [], 'N', ''
@@ -1418,7 +1418,8 @@ def fetch_etf_change_top(token, size=ETF_TOP_SIZE, max_pages=ETF_TOP_MAX_PAGES):
         cont_yn, next_key = resp.headers.get('cont-yn', 'N'), resp.headers.get('next-key', '')
         if cont_yn != 'Y' or not next_key:
             break
-    picked = [x for x in rows if x.get('stk_cd') and not is_leveraged_etf(x)]
+    picked = [x for x in rows if x.get('stk_cd') and not is_leveraged_etf(x)
+              and not is_overseas_etf(x.get('stk_nm'))]
     if not picked:
         raise RuntimeError('국내 ETF 시세 데이터가 비어 있습니다.')
     picked.sort(key=lambda x: to_number(x.get('pre_rt')), reverse=True)
@@ -1430,7 +1431,7 @@ def build_etf_top_message(now, items):
     for i, x in enumerate(items, 1):
         rate = to_number(x.get('pre_rt'))
         lines.append(f"{i:>2}위 | {x.get('stk_nm')}({x.get('stk_cd')}) | {rate:+.2f}%")
-    lines += ['', '기준: 전일 대비 상승률 · 레버리지(단일종목 포함) 제외']
+    lines += ['', '기준: 전일 대비 상승률 · 레버리지(단일종목 포함)·해외 제외']
     return '\n'.join(lines)
 
 
