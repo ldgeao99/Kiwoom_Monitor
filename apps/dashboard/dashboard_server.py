@@ -1389,16 +1389,12 @@ def is_leveraged_etf(item):
     return 1 < multiple <= 10
 
 
-# 웹 'ETF 전체 등락률'의 미국 제외 필터: API 옵션이 없어 종목명·추적지수명으로 판별한다.
-_US_ETF_NAME = re.compile(
-    r'미국|나스닥|S&P|다우|필라델피아|뉴욕|월가|실리콘밸리|빅테크|FANG|'
-    r'테슬라|애플|엔비디아|마이크로소프트|아마존|알파벳|구글|브로드컴|팔란티어|'
-    r'(?<![A-Za-z])(?:US|U\.S\.|NYSE|NASDAQ|Nasdaq)(?![A-Za-z])')
+# 웹 'ETF 전체 등락률'의 해외 제외 필터: 종목명에 아래 키워드가 있으면 해외 ETF로 본다.
+_OVERSEAS_ETF_NAME = re.compile(r'미국|글로벌|차이나')
 
 
-def is_us_etf(item):
-    return bool(_US_ETF_NAME.search(item.get('stk_nm') or '')
-                or _US_ETF_NAME.search(item.get('trace_idex_nm') or ''))
+def is_overseas_etf(name):
+    return bool(_OVERSEAS_ETF_NAME.search(name or ''))
 
 
 def fetch_etf_change_top(token, size=ETF_TOP_SIZE, max_pages=ETF_TOP_MAX_PAGES):
@@ -1848,7 +1844,7 @@ def build_etf_quotes():
             stock_names = {re.sub(r'[^0-9A-Z가-힣]', '', name.upper()) for code,name in (_stock_items.get('items') or [])}
             for item in items.values():
                 tracking = item.pop('tracking_name')
-                item['us'] = is_us_etf({'stk_nm': item['name'], 'trace_idex_nm': tracking})
+                item['overseas'] = is_overseas_etf(item['name'])
                 item['single_stock_leverage'] = is_single_stock_leverage(item['name'], tracking, stock_names)
             return {'items':sorted(items.values(),key=lambda item:(-item['flu'],item['code']))}
         try:
