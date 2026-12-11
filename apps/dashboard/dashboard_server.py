@@ -415,7 +415,8 @@ def poll_once(token, market):
     if token is None:
         token = get_access_token()
         if not token:
-            raise SystemExit('접근 토큰 발급 실패. .env 설정을 확인해주세요.')
+            # SystemExit는 except Exception을 통과해 수집 스레드를 조용히 끝내므로 일반 예외로 던진다.
+            raise RuntimeError('접근 토큰 발급 실패(다음 분에 재시도). .env 설정을 확인해주세요.')
 
     now = now_kst()
     base_dt = now.strftime('%Y%m%d')       # API 요청용
@@ -2215,10 +2216,13 @@ class ThreadingHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
 
 
 def poller_thread():
-    try:
-        run_loop(POLL_CONF['interval'], POLL_CONF['start_h'], POLL_CONF['end_h'])
-    except Exception as e:
-        print(f'[수집 스레드 종료] {e}')
+    # 어떤 이유로 run_loop가 빠져나와도 수집이 영구 정지하지 않도록 재시작한다.
+    while True:
+        try:
+            run_loop(POLL_CONF['interval'], POLL_CONF['start_h'], POLL_CONF['end_h'])
+        except BaseException as e:
+            print(f'[수집 스레드 재시작] {type(e).__name__}: {e}')
+        time.sleep(60)
 
 
 def main():
