@@ -959,6 +959,7 @@ def build_overseas_summary():
 
 def warm_public_data():
     jobs = [('rank', build_rank, 30),
+            (WIDGET_RANK_KEY, build_widget_rank, WIDGET_RANK_TTL),
             ('amount:1', lambda: build_amount_rank(exclude_etf_etn=True), 30),
             ('prm:all:2', lambda: build_prm_upper('all', '2'), 5),
             ('overseas:' + _nasdaq_session_date(now_kst()), build_overseas_summary, 60)]
@@ -1515,6 +1516,35 @@ def build_rank():
         _token_cache['token'] = None
         items = run(cached_token())
     return {'items': items}
+
+
+WIDGET_RANK_KEY = 'widget:rank'
+WIDGET_RANK_TTL = 30          # 키움 호출은 30초에 한 번. 외부 요청은 캐시만 읽는다.
+
+
+def build_widget_rank():
+    """외부 위젯용 실시간 조회순위. 빈 결과는 실패로 보아 직전 순위를 유지시킨다."""
+    items = build_rank()['items']
+    if not items:
+        raise RuntimeError('조회순위 결과가 비어 있습니다.')
+    return {'items': [{'rank': x['rank'], 'name': x['name'],
+                       'code': str(x['code']).split('_')[0],
+                       'price': x['price'], 'change_rate': x['chgr']} for x in items]}
+
+
+def widget_rank_payload():
+    """항상 200으로 줄 본문. 키움 실패·장 마감 후에도 마지막 순위(디스크 보존)를 준다."""
+    try:
+        data = PUBLIC_CACHE.get(WIDGET_RANK_KEY, build_widget_rank, WIDGET_RANK_TTL, wait=False)
+    except Exception:
+        data = None
+    if not data:
+        return {'updated_at': None, 'stale': True, 'items': []}
+    cache = data.pop('_cache', {})
+    updated = cache.get('updated_at')
+    if updated:
+        updated = datetime.fromisoformat(updated).astimezone(KST).isoformat(timespec='seconds')
+    return {'updated_at': updated, 'stale': bool(cache.get('stale')), 'items': data.get('items', [])}
 
 
 # 프로그램 순매수 상위 종목(ka90003) — 시장구분 코드
@@ -2079,6 +2109,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 payload = {'items': [], 'cont': 'N', 'next': '', 'error': str(e)}
             self._send(json.dumps(payload, ensure_ascii=False).encode('utf-8'),
                        'application/json; charset=utf-8')
+        elif path == '/api/widget/rank':
+            # 외부(위젯) 공개용: 인증 없음, 순위만, 항상 200, 캐시만 읽어 즉시 응답.
+            body = json.dumps(widget_rank_payload(), ensure_ascii=False).encode('utf-8')
+            self._send(body, 'application/json; charset=utf-8', public=True)
         elif path == '/api/rank':
             try:
                 payload = PUBLIC_CACHE.get('rank', build_rank, 30)
@@ -2198,11 +2232,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
         else:
             self.send_error(404, 'Not Found')
 
-    def _send(self, body, content_type):
+    def _send(self, body, content_type, public=False):
         self.send_response(200)
         self.send_header('Content-Type', content_type)
         self.send_header('Content-Length', str(len(body)))
         self.send_header('Cache-Control', 'no-store')
+        if public:
+            self.send_header('Access-Control-Allow-Origin', '*')
         self.end_headers()
         self.wfile.write(body)
 
