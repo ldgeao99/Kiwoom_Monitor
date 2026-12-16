@@ -68,6 +68,9 @@ class WidgetRankTests(unittest.TestCase):
         self.assertEqual(resp.headers['Access-Control-Allow-Origin'], '*')
         self.assertLess(len(body), 512 * 1024)
         self.assertEqual(json.loads(body)['items'][0]['code'], '005930')
+        with patch.object(server, 'build_rank', return_value=RANK):
+            resp = opener.open(f'http://127.0.0.1:{httpd.server_port}/api/widget/rank/', timeout=5)
+        self.assertEqual(resp.status, 200)
 
 
 if __name__ == '__main__':

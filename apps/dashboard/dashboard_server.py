@@ -2109,7 +2109,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 payload = {'items': [], 'cont': 'N', 'next': '', 'error': str(e)}
             self._send(json.dumps(payload, ensure_ascii=False).encode('utf-8'),
                        'application/json; charset=utf-8')
-        elif path == '/api/widget/rank':
+        elif path.rstrip('/') == '/api/widget/rank':   # 프록시가 끝에 / 를 붙여도 응답
             # 외부(위젯) 공개용: 인증 없음, 순위만, 항상 200, 캐시만 읽어 즉시 응답.
             body = json.dumps(widget_rank_payload(), ensure_ascii=False).encode('utf-8')
             self._send(body, 'application/json; charset=utf-8', public=True)
