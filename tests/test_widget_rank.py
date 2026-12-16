@@ -50,6 +50,15 @@ class WidgetRankTests(unittest.TestCase):
         self.assertEqual(data['items'][0]['name'], '삼성전자')
         self.assertTrue(data['stale'])
 
+    def test_old_cached_items_without_nxt_are_filled(self):
+        old = {'items': [{'rank': 1, 'name': '삼성전자', 'code': '005930', 'price': 1, 'change_rate': 1},
+                         {'rank': 2, 'name': '기타', 'code': '000001', 'price': 1, 'change_rate': 1}]}
+        with patch.object(server, 'build_widget_rank', return_value=old):
+            self.cache.get(server.WIDGET_RANK_KEY, server.build_widget_rank, server.WIDGET_RANK_TTL)
+        with patch.dict(server._stock_items, {'nxt_codes': {'005930'}}):
+            items = server.widget_rank_payload()['items']
+        self.assertEqual([x['nxt'] for x in items], [True, False])
+
     def test_cold_start_returns_200_shape_without_waiting(self):
         with patch.object(server, 'build_rank', side_effect=RuntimeError('down')):
             data = server.widget_rank_payload()

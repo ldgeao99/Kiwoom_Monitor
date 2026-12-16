@@ -964,6 +964,10 @@ def warm_public_data():
             ('prm:all:2', lambda: build_prm_upper('all', '2'), 5),
             ('overseas:' + _nasdaq_session_date(now_kst()), build_overseas_summary, 60)]
     while True:
+        try:
+            stock_items()       # NXT 종목 목록(하루 1회 로드) — 위젯 순위의 nxt 보정용
+        except Exception as e:
+            print(f'[종목목록] 사전 로드 실패: {e}')
         for key, loader, ttl in jobs:
             PUBLIC_CACHE.get(key, loader, ttl, wait=False)
         time.sleep(5)
@@ -1545,7 +1549,14 @@ def widget_rank_payload():
     updated = cache.get('updated_at')
     if updated:
         updated = datetime.fromisoformat(updated).astimezone(KST).isoformat(timespec='seconds')
-    return {'updated_at': updated, 'stale': bool(cache.get('stale')), 'items': data.get('items', [])}
+    items = data.get('items', [])
+    # 장 마감 후엔 예전 형식(nxt 없음)으로 저장된 마지막 순위를 줄 수 있어, 백그라운드에서 이미
+    # 읽어 둔 종목목록의 NXT 정보로 채운다(요청 처리 중 키움 호출 없음).
+    nxt_codes = _stock_items.get('nxt_codes') or set()
+    for item in items:
+        if 'nxt' not in item:
+            item['nxt'] = str(item.get('code', '')).split('_')[0] in nxt_codes
+    return {'updated_at': updated, 'stale': bool(cache.get('stale')), 'items': items}
 
 
 # 프로그램 순매수 상위 종목(ka90003) — 시장구분 코드
