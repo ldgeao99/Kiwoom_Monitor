@@ -41,15 +41,15 @@ check_updates
 ensure_running() (
   if ! pgrep -f '[d]ashboard_server[.]py' >/dev/null; then
     echo "[$(TZ='Asia/Seoul' date '+%F %T')] 대시보드 꺼져 있음 → 시작"
-    cd apps/dashboard && nohup python3 -u dashboard_server.py > dashboard.log 2>&1 9>&- < /dev/null &
+    ( cd apps/dashboard && exec nohup python3 -u dashboard_server.py > dashboard.log 2>&1 9>&- < /dev/null ) &
   fi
   if ! pgrep -f '[r]ank_monitor_main[.]py' >/dev/null; then
     echo "[$(TZ='Asia/Seoul' date '+%F %T')] 순위 모니터 꺼져 있음 → 시작"
-    cd apps/rank_monitor && nohup python3 -u rank_monitor_main.py > rank_monitor.log 2>&1 9>&- < /dev/null &
+    ( cd apps/rank_monitor && exec nohup python3 -u rank_monitor_main.py > rank_monitor.log 2>&1 9>&- < /dev/null ) &
   fi
   if ! pgrep -f '[v]iewer_server[.]py' >/dev/null; then
     echo "[$(TZ='Asia/Seoul' date '+%F %T')] 스냅샷 뷰어 꺼져 있음 → 시작"
-    cd apps/rank_monitor && nohup python3 -u viewer_server.py > viewer_server.log 2>&1 9>&- < /dev/null &
+    ( cd apps/rank_monitor && exec nohup python3 -u viewer_server.py > viewer_server.log 2>&1 9>&- < /dev/null ) &
   fi
 )
 ensure_running
