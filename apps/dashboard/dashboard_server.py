@@ -1529,7 +1529,8 @@ def build_widget_rank():
         raise RuntimeError('조회순위 결과가 비어 있습니다.')
     return {'items': [{'rank': x['rank'], 'name': x['name'],
                        'code': str(x['code']).split('_')[0],
-                       'price': x['price'], 'change_rate': x['chgr']} for x in items]}
+                       'price': x['price'], 'change_rate': x['chgr'],
+                       'nxt': bool(x.get('nxt'))} for x in items]}
 
 
 def widget_rank_payload():

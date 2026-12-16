@@ -33,7 +33,7 @@ class WidgetRankTests(unittest.TestCase):
             self.warm()
             data = server.widget_rank_payload()
         self.assertEqual(data['items'], [{'rank': 1, 'name': '삼성전자', 'code': '005930',
-                                          'price': 72300.0, 'change_rate': 3.1}])
+                                          'price': 72300.0, 'change_rate': 3.1, 'nxt': True}])
         self.assertFalse(data['stale'])
         self.assertTrue(data['updated_at'].endswith('+09:00'))
 
