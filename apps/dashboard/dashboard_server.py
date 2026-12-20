@@ -1495,11 +1495,10 @@ AMOUNT_MORNING_SLOT = (10, 0)       # 거래일 10:00, 실패 시 10:29까지 �
 AMOUNT_MORNING_SIZE = 10
 
 
-def format_eok(eok):
-    """억 단위 금액 → 1조 이상 '1.2조', 미만 '3,456억'."""
-    if eok >= 10000:
-        return f"{(Decimal(str(eok)) / 10000).quantize(Decimal('0.1'), rounding=ROUND_HALF_UP)}조"
-    return f"{int(Decimal(str(eok)).quantize(Decimal('1'), rounding=ROUND_HALF_UP)):,}억"
+def format_jo(eok):
+    """억 단위 금액 → 조 단위 소수점 두 자리('8.12조', '0.10조')."""
+    jo = (Decimal(str(eok)) / 10000).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+    return f'{jo:,.2f}조'
 
 
 def build_amount_morning_message(now, size=AMOUNT_MORNING_SIZE):
@@ -1509,10 +1508,10 @@ def build_amount_morning_message(now, size=AMOUNT_MORNING_SIZE):
     lines = [f"🟢 거래대금 ({now:%Y-%m-%d, %H:%M})", '']
     for key in ('kospi', 'kosdaq'):
         market = MARKET_BY_KEY[key]
-        value = format_trade_value(abs(to_number(fetch_index(token, market['idx_cd']).get('trde_prica'))))
-        if not value:
+        million = abs(to_number(fetch_index(token, market['idx_cd']).get('trde_prica')))   # 백만원
+        if not million:
             raise RuntimeError(f"{market['disp']} 거래대금 데이터가 없습니다.")
-        lines.append(f"* {market['disp']} : {value}")
+        lines.append(f"* {market['disp']} : {format_jo(million / 100)}")
     # ETF/ETN 제외 상위 종목(필요하면 다음 페이지까지)
     items, cont, cursor, seen = [], 'N', '', set()
     while len(items) < size:
@@ -1525,7 +1524,7 @@ def build_amount_morning_message(now, size=AMOUNT_MORNING_SIZE):
         raise RuntimeError('거래대금 상위 데이터가 없습니다.')
     lines += ['', '[거래대금 상위 · ETF/ETN 제외]']
     for i, x in enumerate(items[:size], 1):
-        lines.append(f"{i:>2}위 | {x['name']} | {format_eok(x['amount_eok'])}")
+        lines.append(f"{i:>2}위 | {x['name']} | {format_jo(x['amount_eok'])}")
     return '\n'.join(lines)
 
 

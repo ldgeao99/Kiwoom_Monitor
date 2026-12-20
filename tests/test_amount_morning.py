@@ -25,10 +25,10 @@ class AmountMorningMessageTests(unittest.TestCase):
             msg = server.build_amount_morning_message(NOW)
         lines = msg.split('\n')
         self.assertEqual(lines[:6], ['🟢 거래대금 (2026-12-21, 10:00)', '',
-                                     '* 코스피 : 12.3조', '* 코스닥 : 8.8조', '',
+                                     '* 코스피 : 12.35조', '* 코스닥 : 8.77조', '',
                                      '[거래대금 상위 · ETF/ETN 제외]'])
-        self.assertEqual(lines[6:8], [' 1위 | 종목1 | 8.1조', ' 2위 | 종목2 | 9,876억'])
-        self.assertEqual(lines[-1], '10위 | 종목10 | 500억')
+        self.assertEqual(lines[6:8], [' 1위 | 종목1 | 8.12조', ' 2위 | 종목2 | 0.99조'])
+        self.assertEqual(lines[-1], '10위 | 종목10 | 0.05조')
         self.assertEqual(len(lines), 16)
         self.assertEqual(rank.call_args_list[1].args, ('Y', 'k'))
         self.assertTrue(all(c.kwargs['exclude_etf_etn'] for c in rank.call_args_list))
