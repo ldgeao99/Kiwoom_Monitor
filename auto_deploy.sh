@@ -39,15 +39,15 @@ check_updates
 # 재부팅·비정상 종료 대비: 꺼져 있는 프로그램만 다시 띄운다(돌고 있으면 건드리지 않음).
 # 실행 중 git pull로 이 파일이 바뀌어도 안전하도록 기존 내용 뒤에만 덧붙인다.
 ensure_running() (
-  if ! pgrep -f '[d]ashboard_server[.]py' >/dev/null; then
+  if ! pgrep -f '^python[0-9.]* .*dashboard_server[.]py' >/dev/null; then
     echo "[$(TZ='Asia/Seoul' date '+%F %T')] 대시보드 꺼져 있음 → 시작"
     ( cd apps/dashboard && exec nohup python3 -u dashboard_server.py > dashboard.log 2>&1 9>&- < /dev/null ) &
   fi
-  if ! pgrep -f '[r]ank_monitor_main[.]py' >/dev/null; then
+  if ! pgrep -f '^python[0-9.]* .*rank_monitor_main[.]py' >/dev/null; then
     echo "[$(TZ='Asia/Seoul' date '+%F %T')] 순위 모니터 꺼져 있음 → 시작"
     ( cd apps/rank_monitor && exec nohup python3 -u rank_monitor_main.py > rank_monitor.log 2>&1 9>&- < /dev/null ) &
   fi
-  if ! pgrep -f '[v]iewer_server[.]py' >/dev/null; then
+  if ! pgrep -f '^python[0-9.]* .*viewer_server[.]py' >/dev/null; then
     echo "[$(TZ='Asia/Seoul' date '+%F %T')] 스냅샷 뷰어 꺼져 있음 → 시작"
     ( cd apps/rank_monitor && exec nohup python3 -u viewer_server.py > viewer_server.log 2>&1 9>&- < /dev/null ) &
   fi

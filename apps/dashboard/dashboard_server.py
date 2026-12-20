@@ -1490,6 +1490,79 @@ def maybe_send_etf_top(now):
     print(f'  → 국내 ETF 등락률 상위 전송({key})')
 
 
+# ── 오전 10시 거래대금 텔레그램: 코스피·코스닥 지수 거래대금 + 거래대금 상위 종목 ──
+AMOUNT_MORNING_SLOT = (10, 0)       # 거래일 10:00, 실패 시 10:29까지 재시도
+AMOUNT_MORNING_SIZE = 10
+
+
+def format_eok(eok):
+    """억 단위 금액 → 1조 이상 '1.2조', 미만 '3,456억'."""
+    if eok >= 10000:
+        return f"{(Decimal(str(eok)) / 10000).quantize(Decimal('0.1'), rounding=ROUND_HALF_UP)}조"
+    return f"{int(Decimal(str(eok)).quantize(Decimal('1'), rounding=ROUND_HALF_UP)):,}억"
+
+
+def build_amount_morning_message(now, size=AMOUNT_MORNING_SIZE):
+    token = cached_token()
+    if not token:
+        raise RuntimeError('인증 실패')
+    lines = [f"🟢 거래대금 ({now:%Y-%m-%d, %H:%M})", '']
+    for key in ('kospi', 'kosdaq'):
+        market = MARKET_BY_KEY[key]
+        value = format_trade_value(abs(to_number(fetch_index(token, market['idx_cd']).get('trde_prica'))))
+        if not value:
+            raise RuntimeError(f"{market['disp']} 거래대금 데이터가 없습니다.")
+        lines.append(f"* {market['disp']} : {value}")
+    # ETF/ETN 제외 상위 종목(필요하면 다음 페이지까지)
+    items, cont, cursor, seen = [], 'N', '', set()
+    while len(items) < size:
+        page = build_amount_rank(cont, cursor, exclude_etf_etn=True)
+        items += page['items']
+        if page['cont'] != 'Y' or not page['next'] or page['next'] in seen:
+            break
+        seen.add(page['next']); cont, cursor = 'Y', page['next']
+    if not items:
+        raise RuntimeError('거래대금 상위 데이터가 없습니다.')
+    lines += ['', '[거래대금 상위 · ETF/ETN 제외]']
+    for i, x in enumerate(items[:size], 1):
+        lines.append(f"{i:>2}위 | {x['name']} | {format_eok(x['amount_eok'])}")
+    return '\n'.join(lines)
+
+
+_amount_morning_sent_day = None
+
+
+def maybe_send_amount_morning(now):
+    """거래일 10:00 발송; 10:29까지 실패 재시도, 재시작 중복 방지."""
+    global _amount_morning_sent_day
+    now = now.astimezone(KST)
+    if now.weekday() >= 5 or is_market_holiday(now):
+        return
+    h, m = AMOUNT_MORNING_SLOT
+    if not 0 <= now.hour * 60 + now.minute - (h * 60 + m) < 30:
+        return
+    today = now.strftime('%Y-%m-%d')
+    if _amount_morning_sent_day == today:
+        return
+    sent_path = os.path.join(DATA_DIR, '.amount_morning_sent')
+    try:
+        with open(sent_path, encoding='utf-8') as f:
+            if f.read().strip() == today:
+                _amount_morning_sent_day = today
+                return
+    except FileNotFoundError:
+        pass
+    if not TELEGRAM_BOT_TOKEN or not TELEGRAM_CHAT_ID:
+        return
+    if not send_telegram_message(build_amount_morning_message(now)):
+        return
+    _amount_morning_sent_day = today
+    with open(sent_path + '.tmp', 'w', encoding='utf-8') as f:
+        f.write(today)
+    os.replace(sent_path + '.tmp', sent_path)
+    print(f'  → 오전 거래대금 전송({today} 10시)')
+
+
 def investor_close_scheduler():
     # 거래대금 급증 알림의 다수 종목 조회가 이 알림을 지연시키지 않도록 분리.
     while True:
@@ -1501,6 +1574,10 @@ def investor_close_scheduler():
             maybe_send_etf_top(now_kst())
         except Exception as e:
             print(f'[국내 ETF 등락률 상위 알림 실패] {e}')
+        try:
+            maybe_send_amount_morning(now_kst())
+        except Exception as e:
+            print(f'[오전 거래대금 알림 실패] {e}')
         sleep_to_next_boundary(60)
 
 
