@@ -1008,21 +1008,31 @@ def build_program(stk_cd, cont_yn='N', next_key='', amt_qty_tp='1'):
             'series': pts, 'cont': c, 'next': nk}
 
 
-def fetch_stock_list(token, mrkt_tp):
-    """ka10099(종목정보 리스트) — 시장의 전체 종목 [{code,name,...}] 반환."""
+def fetch_stock_list(token, mrkt_tp, max_pages=50):
+    """ka10099(종목정보 리스트) — 시장의 전체 종목 [{code,name,...}] 반환.
+    결과가 여러 페이지로 나뉘므로 연속조회(cont-yn/next-key)로 끝까지 읽는다.
+    (첫 페이지만 읽으면 뒤쪽 코스닥 종목의 이름·NXT 여부가 빠진다.)"""
     url = 'https://api.kiwoom.com/api/dostk/stkinfo'
-    headers = {
-        'Content-Type': 'application/json;charset=UTF-8',
-        'authorization': f'Bearer {token}',
-        'cont-yn': 'N', 'next-key': '',
-        'api-id': 'ka10099',
-    }
-    resp = requests.post(url, headers=headers, json={'mrkt_tp': mrkt_tp}, timeout=20)
-    resp.raise_for_status()
-    body = resp.json()
-    if body.get('return_code') not in (None, 0):
-        raise RuntimeError(f"종목목록 API 오류: {body.get('return_msg')}")
-    return body.get('list') or []
+    rows, cont, cursor, seen = [], 'N', '', set()
+    for _ in range(max_pages):
+        headers = {
+            'Content-Type': 'application/json;charset=UTF-8',
+            'authorization': f'Bearer {token}',
+            'cont-yn': cont, 'next-key': cursor,
+            'api-id': 'ka10099',
+        }
+        resp = requests.post(url, headers=headers, json={'mrkt_tp': mrkt_tp}, timeout=20)
+        resp.raise_for_status()
+        body = resp.json()
+        if body.get('return_code') not in (None, 0):
+            raise RuntimeError(f"종목목록 API 오류: {body.get('return_msg')}")
+        rows += body.get('list') or []
+        cursor = resp.headers.get('next-key', '')
+        if resp.headers.get('cont-yn', 'N').upper() != 'Y' or not cursor or cursor in seen:
+            break
+        seen.add(cursor); cont = 'Y'
+        time.sleep(0.2)
+    return rows
 
 
 # 종목명↔코드 맵 캐시(하루 단위) — ka10099로 코스피/코스닥 전체 수집
