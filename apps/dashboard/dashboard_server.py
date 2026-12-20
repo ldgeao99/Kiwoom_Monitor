@@ -1345,11 +1345,11 @@ def build_investor_close_message(now, market_key='kospi'):
 
 
 def format_trade_value(million_won):
-    """백만원 단위 거래대금 → 조 단위 소수점 한 자리('12.3조'). 0이면 ''."""
+    """백만원 단위 거래대금 → 조 단위 소수점 두 자리('12.35조'). 0이면 ''."""
     if million_won <= 0:
         return ''
-    jo = (Decimal(str(million_won)) / Decimal(1000000)).quantize(Decimal('0.1'), rounding=ROUND_HALF_UP)
-    return f'{jo:,.1f}조'
+    jo = (Decimal(str(million_won)) / Decimal(1000000)).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+    return f'{jo:,.2f}조'
 
 
 _investor_close_sent_day = None

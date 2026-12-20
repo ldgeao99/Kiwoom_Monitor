@@ -32,7 +32,7 @@ class InvestorCloseMessageTests(unittest.TestCase):
     def test_exact_order_blank_line_signs_and_rounding(self):
         message = server.build_investor_close_message(NOW)
         self.assertTrue(message.startswith(
-            '🟢 코스피 투자자별 매매동향(2026-11-03, 16:00)\n\n* 지수 : 2,500.12p (+0.85%)\n* 대금 : 12.3조\n\n<pre>'))
+            '🟢 코스피 투자자별 매매동향(2026-11-03, 16:00)\n\n* 지수 : 2,500.12p (+0.85%)\n* 대금 : 12.35조\n\n<pre>'))
         self.assertTrue(message.endswith('</pre>'))
         table = unescape(message.split('<pre>')[1].split('</pre>')[0])
         # 정렬 기준인 숫자 칸을 왼쪽(순수 ASCII)에, 한글 라벨을 '|' 뒤 오른쪽에 둔다.
@@ -66,10 +66,10 @@ class InvestorCloseMessageTests(unittest.TestCase):
         self.fetch_mock.assert_called_with('test', '20261103', mrkt_tp='1', inds_cd='101_AL')
 
     def test_trade_value_format(self):
-        self.assertEqual(server.format_trade_value(12345678), '12.3조')
-        self.assertEqual(server.format_trade_value(12350000), '12.4조')   # 반올림
-        self.assertEqual(server.format_trade_value(876543), '0.9조')
-        self.assertEqual(server.format_trade_value(2000000), '2.0조')
+        self.assertEqual(server.format_trade_value(12345678), '12.35조')
+        self.assertEqual(server.format_trade_value(12345000), '12.35조')   # 반올림
+        self.assertEqual(server.format_trade_value(876543), '0.88조')
+        self.assertEqual(server.format_trade_value(2000000), '2.00조')
         self.assertEqual(server.format_trade_value(0), '')
 
     def test_missing_index_is_rejected(self):
