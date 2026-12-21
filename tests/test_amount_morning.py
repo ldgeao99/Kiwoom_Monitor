@@ -24,12 +24,13 @@ class AmountMorningMessageTests(unittest.TestCase):
                 patch.object(server, 'build_amount_rank', side_effect=pages) as rank:
             msg = server.build_amount_morning_message(NOW)
         lines = msg.split('\n')
-        self.assertEqual(lines[:6], ['🟢 거래대금 (2026-12-21, 10:00)', '',
+        self.assertEqual(lines[:8], ['🟢 거래대금 (2026-12-21, 10:00)', '',
                                      '* 코스피 : 12.35조', '* 코스닥 : 8.77조', '',
-                                     '[거래대금 상위 · ETF/ETN 제외]'])
-        self.assertEqual(lines[6:8], [' 1위 | 종목1 | +1.00% | 8.12조', ' 2위 | 종목2 | +1.00% | 0.99조'])
-        self.assertEqual(lines[-1], '10위 | 종목10 | +1.00% | 0.05조')
-        self.assertEqual(len(lines), 16)
+                                     '순위 | 종목명 | 등락률 | 대금', '',
+                                     '1위 | 종목1 | +1.0% | 8.12조'])
+        self.assertEqual(lines[8], '2위 | 종목2 | +1.0% | 0.99조')
+        self.assertEqual(lines[16], '10위 | 종목10 | +1.0% | 0.05조')
+        self.assertEqual(lines[17:], ['', '* 거래대금 상위 10종목', '* 오전 10시 발송, ETF/ETN제외'])
         self.assertEqual(rank.call_args_list[1].args, ('Y', 'k'))
         self.assertTrue(all(c.kwargs['exclude_etf_etn'] for c in rank.call_args_list))
 
@@ -39,7 +40,7 @@ class AmountMorningMessageTests(unittest.TestCase):
                 patch.object(server, 'fetch_index', return_value={'trde_prica': '100'}), \
                 patch.object(server, 'build_amount_rank', return_value={'items': [item], 'cont': 'N', 'next': ''}):
             msg = server.build_amount_morning_message(NOW)
-        self.assertTrue(msg.endswith(' 1위 | 종목1 | -2.35% | 1.32조'))
+        self.assertIn('\n1위 | 종목1 | -2.3% | 1.32조\n', msg)
 
     def test_missing_index_value_is_error(self):
         with patch.object(server, 'cached_token', return_value='t'), \

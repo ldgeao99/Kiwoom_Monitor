@@ -1512,19 +1512,23 @@ def build_amount_morning_message(now, size=AMOUNT_MORNING_SIZE):
         if not million:
             raise RuntimeError(f"{market['disp']} 거래대금 데이터가 없습니다.")
         lines.append(f"* {market['disp']} : {format_jo(million / 100)}")
-    # ETF/ETN 제외 상위 종목(필요하면 다음 페이지까지)
-    items, cont, cursor, seen = [], 'N', '', set()
+    # ETF/ETN 제외 상위 종목(필요하면 다음 페이지까지). 16시 대금 급증 메시지와 같은 방식·형식.
+    items, codes, cont, cursor, seen = [], set(), 'N', '', set()
     while len(items) < size:
         page = build_amount_rank(cont, cursor, exclude_etf_etn=True)
-        items += page['items']
+        for item in sorted(page['items'], key=lambda row: row['rank']):
+            if item['code'] not in codes:
+                codes.add(item['code'])
+                items.append(item)
         if page['cont'] != 'Y' or not page['next'] or page['next'] in seen:
             break
         seen.add(page['next']); cont, cursor = 'Y', page['next']
     if not items:
         raise RuntimeError('거래대금 상위 데이터가 없습니다.')
-    lines += ['', '[거래대금 상위 · ETF/ETN 제외]']
+    lines += ['', '순위 | 종목명 | 등락률 | 대금', '']
     for i, x in enumerate(items[:size], 1):
-        lines.append(f"{i:>2}위 | {x['name']} | {to_number(x.get('flu')):+.2f}% | {format_jo(x['amount_eok'])}")
+        lines.append(f"{i}위 | {x['name']} | {to_number(x.get('flu')):+.1f}% | {format_jo(x['amount_eok'])}")
+    lines += ['', f'* 거래대금 상위 {size}종목', '* 오전 10시 발송, ETF/ETN제외']
     return '\n'.join(lines)
 
 
