@@ -27,11 +27,19 @@ class AmountMorningMessageTests(unittest.TestCase):
         self.assertEqual(lines[:6], ['🟢 거래대금 (2026-12-21, 10:00)', '',
                                      '* 코스피 : 12.35조', '* 코스닥 : 8.77조', '',
                                      '[거래대금 상위 · ETF/ETN 제외]'])
-        self.assertEqual(lines[6:8], [' 1위 | 종목1 | 8.12조', ' 2위 | 종목2 | 0.99조'])
-        self.assertEqual(lines[-1], '10위 | 종목10 | 0.05조')
+        self.assertEqual(lines[6:8], [' 1위 | 종목1 | +1.00% | 8.12조', ' 2위 | 종목2 | +1.00% | 0.99조'])
+        self.assertEqual(lines[-1], '10위 | 종목10 | +1.00% | 0.05조')
         self.assertEqual(len(lines), 16)
         self.assertEqual(rank.call_args_list[1].args, ('Y', 'k'))
         self.assertTrue(all(c.kwargs['exclude_etf_etn'] for c in rank.call_args_list))
+
+    def test_falling_rate_sign(self):
+        item = dict(rank_item(1, 13200), flu=-2.345)
+        with patch.object(server, 'cached_token', return_value='t'), \
+                patch.object(server, 'fetch_index', return_value={'trde_prica': '100'}), \
+                patch.object(server, 'build_amount_rank', return_value={'items': [item], 'cont': 'N', 'next': ''}):
+            msg = server.build_amount_morning_message(NOW)
+        self.assertTrue(msg.endswith(' 1위 | 종목1 | -2.35% | 1.32조'))
 
     def test_missing_index_value_is_error(self):
         with patch.object(server, 'cached_token', return_value='t'), \

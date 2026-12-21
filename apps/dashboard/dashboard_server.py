@@ -1524,7 +1524,7 @@ def build_amount_morning_message(now, size=AMOUNT_MORNING_SIZE):
         raise RuntimeError('거래대금 상위 데이터가 없습니다.')
     lines += ['', '[거래대금 상위 · ETF/ETN 제외]']
     for i, x in enumerate(items[:size], 1):
-        lines.append(f"{i:>2}위 | {x['name']} | {format_jo(x['amount_eok'])}")
+        lines.append(f"{i:>2}위 | {x['name']} | {to_number(x.get('flu')):+.2f}% | {format_jo(x['amount_eok'])}")
     return '\n'.join(lines)
 
 
