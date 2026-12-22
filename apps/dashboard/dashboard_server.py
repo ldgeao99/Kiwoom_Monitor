@@ -1390,7 +1390,6 @@ def maybe_send_investor_close(now):
 # ── 국내 ETF 등락률 상위(ka40004 ETF전체시세) 텔레그램: 거래일 09:10, 09:20, 10:00 ──
 ETF_TOP_SLOTS = ((9, 10), (9, 20), (10, 0))   # 슬롯 시작부터 30분(다음 슬롯 전까지) 재시도
 ETF_TOP_SIZE = 10
-ETF_TOP_MAX_PAGES = 20
 # 키움 API에 레버리지 제외 옵션이 없어 배수(drng)와 종목명으로 거른다(단일종목 레버리지 포함 전부 제외).
 _LEVERAGE_NAME = re.compile(r'레버리지|울트라|(?<![\d.])(?:[2-9]|1\.\d+)\s*[X배]', re.I)
 
@@ -1413,33 +1412,18 @@ def is_overseas_etf(name):
     return bool(_OVERSEAS_ETF_NAME.search(name or ''))
 
 
-def fetch_etf_change_top(token, size=ETF_TOP_SIZE, max_pages=ETF_TOP_MAX_PAGES):
-    """ka40004로 국내 ETF 전체 시세를 받아 레버리지·해외 제외 후 등락률 상위 size개."""
-    body = {'txon_type': '0', 'navpre': '0', 'mngmcomp': '0000', 'txon_yn': '0',
-            'trace_idex': '0', 'stex_tp': '1'}
-    rows, cont_yn, next_key = [], 'N', ''
-    for page in range(max_pages):
-        if page:
-            time.sleep(0.2)
-        headers = {'Content-Type': 'application/json;charset=UTF-8',
-                   'authorization': f'Bearer {token}', 'cont-yn': cont_yn,
-                   'next-key': next_key, 'api-id': 'ka40004'}
-        resp = requests.post('https://api.kiwoom.com/api/dostk/etf', headers=headers,
-                             json=body, timeout=15)
-        resp.raise_for_status()
-        data = resp.json()
-        if data.get('return_code') not in (None, 0):
-            raise RuntimeError(f"ETF전체시세 API 오류: {data.get('return_msg')}")
-        rows += data.get('etfall_mrpr') or []
-        cont_yn, next_key = resp.headers.get('cont-yn', 'N'), resp.headers.get('next-key', '')
-        if cont_yn != 'Y' or not next_key:
-            break
-    picked = [x for x in rows if x.get('stk_cd') and not is_leveraged_etf(x)
-              and not is_overseas_etf(x.get('stk_nm'))]
+def fetch_etf_change_top(token=None, size=ETF_TOP_SIZE):
+    """웹 'ETF 전체 등락률'과 같은 조회(build_etf_quotes: 토큰 만료 재시도·0.5초 간격·60초 캐시)를
+    써서 레버리지(단일종목 포함)·해외 ETF를 뺀 등락률 상위 size개를 반환한다."""
+    items = build_etf_quotes().get('items') or []
+    picked = [x for x in items
+              if x.get('code') and not x.get('single_stock_leverage')
+              and not _LEVERAGE_NAME.search(x.get('name') or '')
+              and not x.get('overseas', is_overseas_etf(x.get('name')))]
     if not picked:
         raise RuntimeError('국내 ETF 시세 데이터가 비어 있습니다.')
-    picked.sort(key=lambda x: to_number(x.get('pre_rt')), reverse=True)
-    return picked[:size]
+    picked.sort(key=lambda x: (-x['flu'], x['code']))
+    return [{'stk_cd': x['code'], 'stk_nm': x['name'], 'pre_rt': x['flu']} for x in picked[:size]]
 
 
 def build_etf_top_message(now, items):
@@ -1479,7 +1463,7 @@ def maybe_send_etf_top(now):
     token = cached_token()
     if not token:
         raise RuntimeError('인증 실패')
-    message = build_etf_top_message(now, fetch_etf_change_top(token))
+    message = build_etf_top_message(now, fetch_etf_change_top())
     if not send_telegram_message(message):
         return
     _etf_top_sent.add(key)

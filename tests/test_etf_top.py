@@ -33,19 +33,40 @@ class EtfTopFetchTests(unittest.TestCase):
         for nm in ('KODEX 200', 'TIGER 반도체', 'KODEX K-메타버스액티브', '', None):
             self.assertFalse(server.is_overseas_etf(nm), nm)
 
-    def test_all_pages_filtered_and_sorted(self):
-        page1 = [item('L1', 'KODEX 레버리지', '+9.00'), item('O1', 'TIGER 미국나스닥100', '+8.50'),
-                 item('O2', 'KODEX 글로벌AI', '+8.20'), item('O3', 'TIGER 차이나전기차', '+8.10')] + \
-                [item(f'A{i}', 'ETF', f'+{i}.00') for i in range(6)]
-        page2 = [item(f'B{i}', 'ETF', f'+{i}.50') for i in range(6)] + [item('', '', '+99')]
-        with patch.object(server.time, 'sleep'), \
+    def test_all_pages_filtered_and_sorted_via_web_quotes(self):
+        def row(code, nm, rate):
+            return {'stk_cd': code, 'stk_nm': nm, 'trace_idex_nm': '', 'close_pric': '1000',
+                    'pre_rt': rate, 'trde_qty': '1'}
+        page1 = [row('L1', 'KODEX 레버리지', '+9.00'), row('O1', 'TIGER 미국나스닥100', '+8.50'),
+                 row('O2', 'KODEX 글로벌AI', '+8.20'), row('O3', 'TIGER 차이나전기차', '+8.10'),
+                 row('X1', 'TIGER 200선물인버스2X', '+7.90')] + \
+                [row(f'A{i}', 'ETF', f'+{i}.00') for i in range(6)]
+        page2 = [row(f'B{i}', 'ETF', f'+{i}.50') for i in range(6)] + [row('', '', '+99')]
+        with patch.object(server, '_etf_quotes_cache', {'ts': 0, 'data': None}), \
+                patch.object(server, 'cached_token', return_value='t'), \
+                patch.object(server.time, 'sleep'), \
                 patch.object(server.requests, 'post',
                              side_effect=[response(page1, 'Y', 'k1'), response(page2)]) as post:
-            got = server.fetch_etf_change_top('t')
+            got = server.fetch_etf_change_top()
         self.assertEqual([x['stk_cd'] for x in got],
                          ['B5', 'A5', 'B4', 'A4', 'B3', 'A3', 'B2', 'A2', 'B1', 'A1'])
+        self.assertEqual(got[0], {'stk_cd': 'B5', 'stk_nm': 'ETF', 'pre_rt': 5.5})
         self.assertEqual(post.call_args.kwargs['headers']['next-key'], 'k1')
         self.assertEqual(post.call_args.kwargs['headers']['api-id'], 'ka40004')
+
+    def test_expired_token_is_refreshed(self):
+        bad = Mock(headers={'cont-yn': 'N', 'next-key': ''})
+        bad.json.return_value = {'return_code': 3, 'return_msg': '토큰 만료'}
+        good = response([{'stk_cd': 'A1', 'stk_nm': 'KODEX 반도체', 'trace_idex_nm': '',
+                          'close_pric': '1', 'pre_rt': '+3.00', 'trde_qty': '1'}])
+        tokens = iter(['old', 'new'])
+        with patch.object(server, '_etf_quotes_cache', {'ts': 0, 'data': None}), \
+                patch.object(server, '_token_cache', {'token': None}), \
+                patch.object(server, 'get_access_token', side_effect=lambda: next(tokens)), \
+                patch.object(server.requests, 'post', side_effect=[bad, good]) as post:
+            got = server.fetch_etf_change_top()
+        self.assertEqual([x['stk_cd'] for x in got], ['A1'])
+        self.assertEqual(post.call_args.kwargs['headers']['authorization'], 'Bearer new')
 
 
 class EtfQuotesWebTests(unittest.TestCase):
