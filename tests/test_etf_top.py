@@ -107,37 +107,38 @@ class EtfTopScheduleTests(unittest.TestCase):
         return datetime.fromisoformat(s + '+09:00')
 
     def test_hourly_slots_trading_days_and_dedup(self):
-        self.assertEqual(server.ETF_TOP_SLOTS, tuple((h, 10) for h in range(9, 16)))
-        for t in ('2026-12-09T09:09', '2026-12-09T09:40', '2026-12-09T15:40', '2026-12-09T16:10',
+        self.assertEqual(len(server.ETF_TOP_SLOTS), 13)
+        self.assertEqual((server.ETF_TOP_SLOTS[0], server.ETF_TOP_SLOTS[1], server.ETF_TOP_SLOTS[-1]),
+                         ((9, 10), (9, 40), (15, 10)))
+        for t in ('2026-12-09T09:09', '2026-12-09T15:40', '2026-12-09T16:10',
                   '2026-12-12T09:10', '2026-12-25T09:10'):
             server.maybe_send_etf_top(self.at(t))
         self.send.assert_not_called()
         server.maybe_send_etf_top(self.at('2026-12-09T09:10'))
         server.maybe_send_etf_top(self.at('2026-12-09T09:25'))
         self.assertEqual(self.send.call_count, 1)
-        server.maybe_send_etf_top(self.at('2026-12-09T10:10'))
+        server.maybe_send_etf_top(self.at('2026-12-09T09:40'))
         self.assertEqual(self.send.call_count, 2)
         msg = self.send.call_args.args[0]
-        self.assertTrue(msg.startswith('🟢 🇰🇷 국내 ETF 등락률 상위 (2026-12-09, 10:10)\n\n'))
+        self.assertTrue(msg.startswith('🟢 🇰🇷 국내 ETF 등락률 상위 (2026-12-09, 09:40)\n\n'))
         self.assertIn(' 1위 | KODEX 반도체(091160) | +6.84%', msg)
         self.assertTrue(msg.endswith('\n\n기준: 전일 대비 상승률 · 레버리지(단일종목 포함)·해외 제외'))
         server._etf_top_sent.clear()          # 재시작 가정: 파일로 중복 방지
-        server.maybe_send_etf_top(self.at('2026-12-09T10:20'))
+        server.maybe_send_etf_top(self.at('2026-12-09T09:50'))
         self.assertEqual(self.send.call_count, 2)
         server.maybe_send_etf_top(self.at('2026-12-09T15:10'))
         self.assertEqual(self.send.call_count, 3)
         state = (Path(self.temp.name) / '.etf_top_sent').read_text().split('\n')
-        self.assertEqual(state, ['2026-12-09 09:10', '2026-12-09 10:10', '2026-12-09 15:10'])
+        self.assertEqual(state, ['2026-12-09 09:10', '2026-12-09 09:40', '2026-12-09 15:10'])
 
-    def test_failed_slot_retries_within_30_minutes(self):
+    def test_failed_slot_retries_until_next_slot(self):
         self.send.return_value = False
         server.maybe_send_etf_top(self.at('2026-12-09T09:10'))
         server.maybe_send_etf_top(self.at('2026-12-09T09:39'))
-        server.maybe_send_etf_top(self.at('2026-12-09T09:40'))   # 30분 지나면 그 회차는 포기
         self.assertEqual(self.send.call_count, 2)
         self.send.return_value = True
-        server.maybe_send_etf_top(self.at('2026-12-09T10:10'))
-        self.assertEqual(server._etf_top_sent, {'2026-12-09 10:10'})
+        server.maybe_send_etf_top(self.at('2026-12-09T09:40'))   # 다음 회차로 넘어감
+        self.assertEqual(server._etf_top_sent, {'2026-12-09 09:40'})
 
     def test_failed_send_retries(self):
         self.send.side_effect = [False, True]
