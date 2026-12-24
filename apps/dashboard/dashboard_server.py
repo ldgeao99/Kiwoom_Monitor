@@ -1474,8 +1474,8 @@ def maybe_send_etf_top(now):
     print(f'  → 국내 ETF 등락률 상위 전송({key})')
 
 
-# ── 오전 10시 거래대금 텔레그램: 코스피·코스닥 지수 거래대금 + 거래대금 상위 종목 ──
-AMOUNT_MORNING_SLOT = (10, 0)       # 거래일 10:00, 실패 시 10:29까지 재시도
+# ── 10시·12시 거래대금 텔레그램: 코스피·코스닥 지수 거래대금 + 거래대금 상위 종목 ──
+AMOUNT_MORNING_SLOTS = ((10, 0), (12, 0))   # 거래일 10:00·12:00, 각 회차 30분 안 재시도
 AMOUNT_MORNING_SIZE = 10
 
 
@@ -1512,7 +1512,7 @@ def build_amount_morning_message(now, size=AMOUNT_MORNING_SIZE):
     lines += ['', '순위 | 종목명 | 등락률 | 대금', '']
     for i, x in enumerate(items[:size], 1):
         lines.append(f"{i}위 | {x['name']} | {to_number(x.get('flu')):+.1f}% | {format_jo(x['amount_eok'])}")
-    lines += ['', f'* 거래대금 상위 {size}종목', '* 오전 10시 발송, ETF/ETN제외']
+    lines += ['', f'* 거래대금 상위 {size}종목', f'* {now.hour}시 발송, ETF/ETN제외']
     return '\n'.join(lines)
 
 
@@ -1520,34 +1520,40 @@ _amount_morning_sent_day = None
 
 
 def maybe_send_amount_morning(now):
-    """거래일 10:00 발송; 10:29까지 실패 재시도, 재시작 중복 방지."""
+    """거래일 10:00·12:00 발송; 각 회차 30분 안 실패 재시도, 재시작 중복 방지."""
     global _amount_morning_sent_day
     now = now.astimezone(KST)
     if now.weekday() >= 5 or is_market_holiday(now):
         return
-    h, m = AMOUNT_MORNING_SLOT
-    if not 0 <= now.hour * 60 + now.minute - (h * 60 + m) < 30:
+    minutes = now.hour * 60 + now.minute
+    started = [(h, m) for h, m in AMOUNT_MORNING_SLOTS if 0 <= minutes - (h * 60 + m) < 30]
+    if not started:
         return
+    h, m = started[-1]
     today = now.strftime('%Y-%m-%d')
-    if _amount_morning_sent_day == today:
+    key = f'{today} {h:02d}:{m:02d}'
+    if _amount_morning_sent_day == key:
         return
     sent_path = os.path.join(DATA_DIR, '.amount_morning_sent')
     try:
         with open(sent_path, encoding='utf-8') as f:
-            if f.read().strip() == today:
-                _amount_morning_sent_day = today
-                return
+            saved = f.read().strip()
+        if saved == today:                      # 이전 형식(날짜만) = 그날 10:00 발송 완료
+            saved = f'{today} 10:00'
+        if saved >= key and saved[:10] == today:
+            _amount_morning_sent_day = key
+            return
     except FileNotFoundError:
         pass
     if not TELEGRAM_BOT_TOKEN or not TELEGRAM_CHAT_ID:
         return
     if not send_telegram_message(build_amount_morning_message(now)):
         return
-    _amount_morning_sent_day = today
+    _amount_morning_sent_day = key
     with open(sent_path + '.tmp', 'w', encoding='utf-8') as f:
-        f.write(today)
+        f.write(key)
     os.replace(sent_path + '.tmp', sent_path)
-    print(f'  → 오전 거래대금 전송({today} 10시)')
+    print(f'  → 거래대금 전송({key})')
 
 
 def investor_close_scheduler():

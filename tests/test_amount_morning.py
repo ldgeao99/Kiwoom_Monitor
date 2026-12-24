@@ -30,7 +30,7 @@ class AmountMorningMessageTests(unittest.TestCase):
                                      '1위 | 종목1 | +1.0% | 8.12조'])
         self.assertEqual(lines[8], '2위 | 종목2 | +1.0% | 0.99조')
         self.assertEqual(lines[16], '10위 | 종목10 | +1.0% | 0.05조')
-        self.assertEqual(lines[17:], ['', '* 거래대금 상위 10종목', '* 오전 10시 발송, ETF/ETN제외'])
+        self.assertEqual(lines[17:], ['', '* 거래대금 상위 10종목', '* 10시 발송, ETF/ETN제외'])
         self.assertEqual(rank.call_args_list[1].args, ('Y', 'k'))
         self.assertTrue(all(c.kwargs['exclude_etf_etn'] for c in rank.call_args_list))
 
@@ -41,6 +41,15 @@ class AmountMorningMessageTests(unittest.TestCase):
                 patch.object(server, 'build_amount_rank', return_value={'items': [item], 'cont': 'N', 'next': ''}):
             msg = server.build_amount_morning_message(NOW)
         self.assertIn('\n1위 | 종목1 | -2.3% | 1.32조\n', msg)
+
+    def test_noon_title_and_footer(self):
+        with patch.object(server, 'cached_token', return_value='t'), \
+                patch.object(server, 'fetch_index', return_value={'trde_prica': '100'}), \
+                patch.object(server, 'build_amount_rank',
+                             return_value={'items': [rank_item(1, 100)], 'cont': 'N', 'next': ''}):
+            msg = server.build_amount_morning_message(datetime.fromisoformat('2026-12-21T12:03:00+09:00'))
+        self.assertTrue(msg.startswith('🟢 거래대금 (2026-12-21, 12:03)\n'))
+        self.assertTrue(msg.endswith('\n* 12시 발송, ETF/ETN제외'))
 
     def test_missing_index_value_is_error(self):
         with patch.object(server, 'cached_token', return_value='t'), \
@@ -65,22 +74,36 @@ class AmountMorningScheduleTests(unittest.TestCase):
     def at(self, s):
         return datetime.fromisoformat(s + '+09:00')
 
-    def test_only_10am_trading_days_once(self):
-        for t in ('2026-12-21T09:59', '2026-12-21T10:30', '2026-12-19T10:00', '2026-12-25T10:00'):
+    def test_10am_and_noon_trading_days_once_each(self):
+        for t in ('2026-12-21T09:59', '2026-12-21T10:30', '2026-12-21T11:59', '2026-12-21T12:30',
+                  '2026-12-19T10:00', '2026-12-25T12:00'):
             server.maybe_send_amount_morning(self.at(t))
         self.send.assert_not_called()
         server.maybe_send_amount_morning(self.at('2026-12-21T10:00'))
         server._amount_morning_sent_day = None          # 재시작 가정
         server.maybe_send_amount_morning(self.at('2026-12-21T10:05'))
         self.assertEqual(self.send.call_count, 1)
-        self.assertEqual((Path(self.temp.name) / '.amount_morning_sent').read_text(), '2026-12-21')
+        server.maybe_send_amount_morning(self.at('2026-12-21T12:00'))
+        server._amount_morning_sent_day = None
+        server.maybe_send_amount_morning(self.at('2026-12-21T12:10'))
+        self.assertEqual(self.send.call_count, 2)
+        self.assertEqual((Path(self.temp.name) / '.amount_morning_sent').read_text(), '2026-12-21 12:00')
+        server.maybe_send_amount_morning(self.at('2026-12-22T10:00'))   # 다음 날은 다시 발송
+        self.assertEqual(self.send.call_count, 3)
+
+    def test_legacy_state_file_means_10am_sent(self):
+        (Path(self.temp.name) / '.amount_morning_sent').write_text('2026-12-21')
+        server.maybe_send_amount_morning(self.at('2026-12-21T10:05'))
+        self.send.assert_not_called()
+        server.maybe_send_amount_morning(self.at('2026-12-21T12:00'))
+        self.assertEqual(self.send.call_count, 1)
 
     def test_failure_retries(self):
         self.send.side_effect = [False, True]
-        server.maybe_send_amount_morning(self.at('2026-12-21T10:00'))
-        server.maybe_send_amount_morning(self.at('2026-12-21T10:01'))
+        server.maybe_send_amount_morning(self.at('2026-12-21T12:00'))
+        server.maybe_send_amount_morning(self.at('2026-12-21T12:01'))
         self.assertEqual(self.send.call_count, 2)
-        self.assertEqual(server._amount_morning_sent_day, '2026-12-21')
+        self.assertEqual(server._amount_morning_sent_day, '2026-12-21 12:00')
 
 
 if __name__ == '__main__':
